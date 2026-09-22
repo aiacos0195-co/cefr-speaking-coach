@@ -38,3 +38,9 @@ tts-server/
 
 # Variables de entorno con credenciales, en cualquier carpeta.
 .env
+
+# Trazas de Logcat de una sesion de pruebas concreta. No son del proyecto,
+# y ya se colo una vez. Ancladas a la raiz para no tapar codigo con ese nombre.
+/traza*
+/Logcat*.txt
+/*.logcat
