@@ -124,6 +124,15 @@ class SpeechCapture(
      */
     private var engineListening = false
 
+    /**
+     * Reintentos seguidos por ERROR_RECOGNIZER_BUSY.
+     *
+     * Con el reinicio sin retardo el motor puede no haber soltado todavia la
+     * sesion anterior. Eso no es un fallo: es la carrera que el retardo fijo
+     * estaba evitando a ciegas, y se paga solo cuando pasa.
+     */
+    private var busyRetries = 0
+
     // Solo para la traza de debug. No influye en el comportamiento.
     private var captureStartMs = 0L
     private var lastStartListeningMs = 0L
@@ -169,6 +178,7 @@ class SpeechCapture(
         captureStartMs = SystemClock.elapsedRealtime()
         sessionIndex = 0
         lastEndOfSpeechMs = 0L
+        busyRetries = 0
         trace("START captura (capa B ${if (restartOnFinalize) "ENCENDIDA" else "apagada"})")
 
         beginSession()
@@ -304,9 +314,17 @@ class SpeechCapture(
 
         if (puedeReiniciar) {
             onListeningChanged(false)
-            handler.postDelayed({
+
+            // Sin retardo. De los ~600 ms de ventana sorda que midio la traza,
+            // 400 los ponia una constante nuestra: el alumno que seguia
+            // hablando en ese hueco no lo oia nadie. Se vuelve por el Looper
+            // (post, no llamada directa) porque reiniciar el motor desde dentro
+            // de su propio callback es pedir problemas. Si el motor todavia no
+            // solto la sesion anterior lo dira con BUSY, y ahi si se espera —
+            // pero solo cuando de verdad haga falta, no en cada reinicio.
+            handler.post {
                 if (isCapturing && !stopRequested && canRestart()) beginSession()
-            }, RESTART_DELAY_MS)
+            }
             return
         }
 
@@ -342,6 +360,9 @@ class SpeechCapture(
             // en la sesion anterior hasta que vuelve a estar listo. Lo que el
             // alumno diga en ese hueco no lo oye nadie.
             val hueco = if (lastEndOfSpeechMs > 0L) ahora - lastEndOfSpeechMs else -1L
+
+            // Arranco bien: la racha de BUSY se acabo.
+            busyRetries = 0
 
             trace(
                 "READY #$sessionIndex (motor escuchando) arranque=${arranque}ms" +
@@ -438,6 +459,28 @@ class SpeechCapture(
                     sessionFinished(SpeechCaptureEnd.SILENCE, error)
                 }
 
+                // El motor no habia soltado la sesion anterior. Es la carrera
+                // que el retardo fijo evitaba a ciegas: se reintenta, y cada
+                // reintento queda en la traza para poder ver cuantas veces pasa
+                // de verdad. Con tope, que un ciclo infinito de reintentos es
+                // otra forma de pantalla que miente.
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    if (isCapturing && !stopRequested && busyRetries < MAX_BUSY_RETRIES) {
+                        busyRetries += 1
+                        trace("BUSY #$busyRetries: el motor no solto la sesion, reintento en $BUSY_RETRY_DELAY_MS ms")
+                        engineListening = false
+                        onListeningChanged(false)
+                        handler.postDelayed({
+                            if (isCapturing && !stopRequested && canRestart()) beginSession()
+                        }, BUSY_RETRY_DELAY_MS)
+                    } else {
+                        trace("BUSY: agotados los reintentos ($busyRetries), se termina la captura")
+                        commitPendingPartial()
+                        onTextChanged(text)
+                        sessionFinished(SpeechCaptureEnd.FAILED, error)
+                    }
+                }
+
                 else -> {
                     commitPendingPartial()
                     onTextChanged(text)
@@ -507,7 +550,14 @@ class SpeechCapture(
     companion object {
         /** Filtro de Logcat para seguir una grabacion entera. */
         private const val TAG = "SpeechCapture"
-        private const val RESTART_DELAY_MS = 400L
+        /**
+         * Cuanto se espera tras un ERROR_RECOGNIZER_BUSY antes de reintentar.
+         *
+         * No hay retardo de reinicio: este es el unico que queda, y solo se
+         * paga cuando el motor dice que esta ocupado.
+         */
+        private const val BUSY_RETRY_DELAY_MS = 150L
+        private const val MAX_BUSY_RETRIES = 5
 
         /**
          * Cuanto se le espera al motor su ultimo final despues de stopListening.
