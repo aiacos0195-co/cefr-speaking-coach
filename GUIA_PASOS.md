@@ -138,7 +138,10 @@ aparte, un commit por punto, en este orden:
 2. **El hueco sordo del reinicio.** Medido en ~600 ms, de los cuales 400 son
    nuestra propia constante `RESTART_DELAY_MS`. A cero, reintentando **solo**
    con `ERROR_RECOGNIZER_BUSY` y trazando cada BUSY.
-   *Criterio:* hueco cerca de 200 ms y ningún arranque perdido.
+   *Criterio:* hueco cerca de 200 ms, y **`startListening` = `READY` + `BUSY`**.
+   Un BUSY es un `startListening` que legítimamente no tiene `READY`: el motor
+   no había soltado la sesión anterior y se reintentó. Cualquier otra
+   diferencia sí es una sesión que nació muerta.
 
 3. **Errores sin traza.** Registrar cada `onError` con código y hora, y medir el
    hueco desde el último evento de la sesión que muere — `onEndOfSpeech`
