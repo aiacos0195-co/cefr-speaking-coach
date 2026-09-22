@@ -1,6 +1,6 @@
 # CEFR Speaking Coach — Guía de pasos
 
-Para profe Andy. **Estado al 20 de septiembre de 2026.**
+Para profe Andy. **Estado al 22 de septiembre de 2026.**
 
 | Paso | Estado |
 |---|---|
@@ -8,8 +8,8 @@ Para profe Andy. **Estado al 20 de septiembre de 2026.**
 | 2 — Firebase con el paquete nuevo | ✅ **Hecho** |
 | 3 — Compilar y probar | ✅ **Hecho** |
 | 4 — Publicar el código en GitHub (GPL v3) | ✅ **Hecho** |
-| 5 — Lo que falta antes de Play | 🔶 En curso (5.1 y 5.3 hechos) |
-| Abiertos — bug de transcripción, ícono, "PREMIUM ACCESS" | 🔴 **Lo de ahora** |
+| 5 — Lo que falta antes de Play | 🔶 En curso (5.1, 5.3, 5.6 y 5.9 hechos) |
+| Abiertos — A.1 el reconocedor pierde texto, ícono, "PREMIUM ACCESS" | 🔴 **Lo de ahora** |
 
 ---
 
@@ -289,7 +289,7 @@ si acorta la demora de las respuestas del coach. A diferencia del examinador,
 aquí el razonamiento sí puede estar aportando: decidir qué responder y qué
 corregir es una tarea abierta. Por eso se prueba, no se apaga.
 
-### 5.9 Versión 1 sin inicio de sesión ni Firestore
+### 5.9 Versión 1 sin inicio de sesión ni Firestore ✅ HECHO
 
 **Decisión (21-sep-2026).** La v1 sale sin cuenta de Google y sin nube. El
 progreso lo cubre el Auto Backup de Android. La base de Firestore nunca llegó a
@@ -426,6 +426,46 @@ Windows, donde no existe; hay que mandar la tubería entera dentro del `adb
 shell`.
 
 Al terminar: registrar en Firebase el token de depuración nuevo de App Check.
+
+---
+
+**Resultado — 22-sep-2026, las seis pruebas pasan.** Empujado en cinco commits.
+
+| # | Prueba | Resultado |
+|---|---|---|
+| 1 | Respaldo con la voz descargada | ✅ Success, **19968 bytes** (antes: "Size quota exceeded") |
+| 2 | Que no entre nada de más | ✅ Cuadra byte a byte |
+| 3 | Sin inicio de sesión | ✅ Ni cuenta ni Google en el menú |
+| 4 | Una transcripción, una evaluación | ✅ Botón deshabilitado, sin sesión repetida |
+| 5 | Grabar, no evaluar, Refresh Prompt | ✅ Transcripción borrada, Evaluate deshabilitado |
+| 6 | Restauración | ✅ `restoreFinished: 0` |
+
+**La prueba 2 salió exacta, no solo "menor que".** Cinco de los seis archivos
+existen (`voice_download_prefs.xml` no, porque nunca se cambió el ajuste de solo
+WiFi; la regla lo cubre cuando exista). En tar, cada archivo son 512 de cabecera
+más el contenido redondeado a múltiplo de 512:
+
+| Archivo | Bytes | En tar |
+|---|---|---|
+| `cefr_sessions` | 15211 | 512 + 15360 = **15872** |
+| `cefr_settings` | 211 | 1024 |
+| `cefr_prompt_store` | 327 | 1024 |
+| `sherpa_speaker_ids` | 129 | 1024 |
+| `ui_language_prefs` | 110 | 1024 |
+| | | **19968** — lo que reportó `bmgr` |
+
+**Y la prueba positiva, que vale más que el cuadre:** los restos de
+`firebase.auth` (7200 + 537 bytes) siguen en `shared_prefs` de antes de quitar
+el login, **y no entraron**. No es ausencia de evidencia: es la lista de
+inclusión dejando fuera un archivo que está ahí mismo y que una lista de
+exclusiones mal escrita habría dejado pasar. (Son datos muertos y solo en el
+teléfono de desarrollo: una instalación nueva desde Play no los crea.)
+
+**Restauración.** Historial de vuelta; Coach Voice "Voz natural no descargada" —
+el modelo de 96 MB no viajó; y el recordatorio quedó programado: `dumpsys alarm`
+muestra el `RTC_WAKEUP` de `ReminderReceiver` para las 22:55, puesto al abrir la
+app. El permiso de notificaciones **no** viajó al reinstalar en el mismo
+teléfono y la app lo volvió a pedir, que es una de las dos salidas correctas.
 
 ### 5.8 Evaluar con audio en vez de texto
 
@@ -599,6 +639,7 @@ tiene que seguir estando disponible.
 | `grep` "no se reconoce como cmdlet" al leer logs | PowerShell corta la tubería antes de `adb`. Va todo dentro de comillas: `adb shell "dumpsys alarm \| grep ..."` |
 | El APK instalado no tiene el cambio | **Run de Studio no escribe en `app/build/outputs/apk/debug/`.** Generar con Build → Build APK(s) y mirar la fecha del archivo |
 | `PFTBT: Transport rejected backup ... skipping`, con `status: 0` | **Causa no informada por el transporte.** Google rechaza ~90 ms después del intento, sin una sola línea de progreso. Probable límite de frecuencia tras dos copias forzadas la noche anterior. Qué hacer: **medir con el transporte local**, no con el de Google |
+| Los resultados de `bmgr` no cuadran con el transporte que creías tener | **El teléfono vuelve solo al transporte de Google.** Al devolverlo a mano, `bmgr` contestó "formerly com.google.android.gms/.backup.BackupTransportService": ya había vuelto por su cuenta. Correr `bmgr list transports` **justo antes de cada `backupnow`**, no solo al principio |
 | El botón Descargar sale gris | `MODELS_BASE_URL` sin configurar |
 | "Falló la descarga: HTTP 404" | El repo de voces se volvió privado, o cambió el tag |
 | Voz del sistema en vez de neuronal | El modelo no está instalado; míralo en Coach voice |
