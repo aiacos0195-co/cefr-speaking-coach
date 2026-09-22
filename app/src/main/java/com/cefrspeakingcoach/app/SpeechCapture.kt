@@ -136,8 +136,23 @@ class SpeechCapture(
     // Solo para la traza de debug. No influye en el comportamiento.
     private var captureStartMs = 0L
     private var lastStartListeningMs = 0L
-    private var lastEndOfSpeechMs = 0L
     private var sessionIndex = 0
+
+    /**
+     * Desde cuando nadie esta oyendo.
+     *
+     * Se mueve cuando la sesion que muere deja de oir, que es `onEndOfSpeech`
+     * si llego y el `onError` si el motor se cayo sin pasar por ahi. Un BUSY
+     * NO lo mueve: esa sesion nunca llego a oir, asi que el hueco que venia
+     * corriendo sigue corriendo, y taparlo seria medirnos a la medida.
+     */
+    private var deafSinceMs = 0L
+
+    /** onEndOfSpeech de la sesion en curso. 0 si todavia no llego. */
+    private var sessionEndOfSpeechMs = 0L
+
+    /** La sesion en curso llego a READY. Un BUSY muere antes de esto. */
+    private var sessionReady = false
 
     /**
      * Traza del reconocimiento, SOLO en debug.
@@ -177,7 +192,7 @@ class SpeechCapture(
 
         captureStartMs = SystemClock.elapsedRealtime()
         sessionIndex = 0
-        lastEndOfSpeechMs = 0L
+        deafSinceMs = 0L
         busyRetries = 0
         trace("START captura (capa B ${if (restartOnFinalize) "ENCENDIDA" else "apagada"})")
 
@@ -271,6 +286,8 @@ class SpeechCapture(
     private fun beginSession() {
         try {
             sessionIndex += 1
+            sessionEndOfSpeechMs = 0L
+            sessionReady = false
             lastStartListeningMs = SystemClock.elapsedRealtime()
             trace("startListening #$sessionIndex")
             recognizer.startListening(intent)
@@ -359,10 +376,11 @@ class SpeechCapture(
             // La ventana sorda de verdad: desde que el motor dejo de escuchar
             // en la sesion anterior hasta que vuelve a estar listo. Lo que el
             // alumno diga en ese hueco no lo oye nadie.
-            val hueco = if (lastEndOfSpeechMs > 0L) ahora - lastEndOfSpeechMs else -1L
+            val hueco = if (deafSinceMs > 0L) ahora - deafSinceMs else -1L
 
             // Arranco bien: la racha de BUSY se acabo.
             busyRetries = 0
+            sessionReady = true
 
             trace(
                 "READY #$sessionIndex (motor escuchando) arranque=${arranque}ms" +
@@ -378,7 +396,9 @@ class SpeechCapture(
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
         override fun onEndOfSpeech() {
-            lastEndOfSpeechMs = SystemClock.elapsedRealtime()
+            val ahora = SystemClock.elapsedRealtime()
+            sessionEndOfSpeechMs = ahora
+            deafSinceMs = ahora
             trace("onEndOfSpeech #$sessionIndex (el motor dejo de escuchar)")
         }
 
@@ -437,6 +457,17 @@ class SpeechCapture(
         }
 
         override fun onError(error: Int) {
+            trace("onError #$sessionIndex: ${errorName(error)} ($error)")
+
+            // El motor se cayo sin pasar por onEndOfSpeech: el hueco sordo
+            // empieza aqui. Si onEndOfSpeech ya habia llegado, el hueco empezo
+            // antes y esta marca no se toca. Y si la sesion ni siquiera llego a
+            // READY (el caso del BUSY) tampoco: nunca oyo nada, asi que el
+            // hueco que venia corriendo no se reinicia.
+            if (sessionReady && sessionEndOfSpeechMs == 0L) {
+                deafSinceMs = SystemClock.elapsedRealtime()
+            }
+
             when (error) {
                 // Lo provocamos nosotros al cancelar o parar. Ojo: tras un
                 // stopListening() algunos motores contestan esto en vez de
@@ -542,6 +573,25 @@ class SpeechCapture(
 
         trace("SEGMENTO agregado: \"$limpio\"")
         committedSegments.add(limpio)
+    }
+
+    /**
+     * Nombre legible del codigo de error.
+     *
+     * Un numero suelto en la traza obliga a ir a buscarlo a la documentacion
+     * justo cuando uno esta siguiendo una grabacion linea por linea.
+     */
+    private fun errorName(error: Int): String = when (error) {
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "NETWORK_TIMEOUT"
+        SpeechRecognizer.ERROR_NETWORK -> "NETWORK"
+        SpeechRecognizer.ERROR_AUDIO -> "AUDIO"
+        SpeechRecognizer.ERROR_SERVER -> "SERVER"
+        SpeechRecognizer.ERROR_CLIENT -> "CLIENT"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "SPEECH_TIMEOUT"
+        SpeechRecognizer.ERROR_NO_MATCH -> "NO_MATCH"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "RECOGNIZER_BUSY"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "INSUFFICIENT_PERMISSIONS"
+        else -> "codigo desconocido"
     }
 
     private fun dedupKey(text: String): String =
