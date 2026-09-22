@@ -73,6 +73,10 @@ data class SpeechCaptureResult(
  *   [restartOnFinalize] en false.
  * @param onTextChanged texto acumulado hasta ahora, para pintar en vivo.
  * @param onListeningChanged el microfono esta abierto o no.
+ * @param onFinishingChanged estamos esperando el ultimo final del motor
+ *   despues de [stop]. Mientras esto es true el microfono ya esta cerrado pero
+ *   la captura NO ha terminado: la pantalla tiene que decir "Processing" y no
+ *   dejar evaluar todavia, porque el texto aun puede crecer.
  * @param onEnded la captura termino. Exactamente una vez por captura.
  */
 class SpeechCapture(
@@ -81,6 +85,7 @@ class SpeechCapture(
     private val canRestart: () -> Boolean = { true },
     private val onTextChanged: (String) -> Unit = {},
     private val onListeningChanged: (Boolean) -> Unit = {},
+    private val onFinishingChanged: (Boolean) -> Unit = {},
     private val onEnded: (SpeechCaptureResult) -> Unit = {}
 ) {
 
@@ -109,6 +114,15 @@ class SpeechCapture(
     private var isCapturing = false
     private var stopRequested = false
     private var released = false
+
+    /**
+     * El motor tiene una sesion abierta ahora mismo.
+     *
+     * Distinto de [isCapturing]: entre dos sesiones de la capa B la captura
+     * sigue viva pero el motor no. [stop] lo necesita para saber si hay un
+     * final que esperar o no hay nadie a quien esperarle.
+     */
+    private var engineListening = false
 
     // Solo para la traza de debug. No influye en el comportamiento.
     private var captureStartMs = 0L
@@ -150,6 +164,7 @@ class SpeechCapture(
         clear()
         isCapturing = true
         stopRequested = false
+        onFinishingChanged(false)
 
         captureStartMs = SystemClock.elapsedRealtime()
         sessionIndex = 0
@@ -162,16 +177,56 @@ class SpeechCapture(
     /**
      * El alumno (o el temporizador) termina la captura.
      *
-     * Compromete el parcial en vuelo antes de cerrar: si no, la ultima frase
-     * dicha se pierde entre el ultimo parcial y el final que nunca llega.
+     * **Pide el final, no lo tira.** Antes esto llamaba a `cancel()`, que le
+     * dice al motor que descarte lo que tenga: las palabras dichas entre el
+     * ultimo parcial y el toque del boton se perdian siempre. `stopListening()`
+     * cierra el microfono pero deja que el motor entregue.
+     *
+     * Ese final no es instantaneo ni esta garantizado, asi que hay tope
+     * ([STOP_TIMEOUT_MS]): si no llega, vale el ultimo parcial, que es lo que
+     * se tenia antes. Peor caso, lo de antes; caso normal, algo mas.
+     *
+     * Mientras se espera, [onFinishingChanged] avisa para que la pantalla lo
+     * diga. No es un detalle de presentacion: durante esa espera el texto
+     * todavia puede crecer, y evaluar ahi seria evaluar una transcripcion a
+     * medias.
      */
     fun stop() {
-        if (released || !isCapturing) return
+        if (released || !isCapturing || stopRequested) return
 
         stopRequested = true
-        commitPendingPartial()
+        handler.removeCallbacksAndMessages(null)
 
+        if (!engineListening) {
+            // Estamos en el hueco entre dos sesiones de la capa B. No hay
+            // sesion abierta, asi que no hay final que esperar: esperar el tope
+            // entero seria un segundo y medio de "Processing" para nada.
+            trace("STOP sin sesion abierta: no hay final que esperar")
+            commitPendingPartial()
+            onTextChanged(text)
+            finish(SpeechCaptureEnd.STOPPED)
+            return
+        }
+
+        trace("STOP pedido: stopListening, esperando el final (tope $STOP_TIMEOUT_MS ms)")
+        onListeningChanged(false)
+        onFinishingChanged(true)
+        runCatching { recognizer.stopListening() }
+        handler.postDelayed(stopTimeout, STOP_TIMEOUT_MS)
+    }
+
+    /**
+     * El motor no entrego a tiempo. Vale el ultimo parcial.
+     *
+     * Ahora si `cancel()`: el motor ya tuvo su oportunidad y hay que soltarlo
+     * antes de cerrar la captura.
+     */
+    private val stopTimeout = Runnable {
+        if (!isCapturing) return@Runnable
+        trace("STOP: el final no llego en $STOP_TIMEOUT_MS ms, vale el ultimo parcial")
         runCatching { recognizer.cancel() }
+        commitPendingPartial()
+        onTextChanged(text)
         finish(SpeechCaptureEnd.STOPPED)
     }
 
@@ -180,9 +235,11 @@ class SpeechCapture(
         if (released) return
         isCapturing = false
         stopRequested = false
+        engineListening = false
         handler.removeCallbacksAndMessages(null)
         runCatching { recognizer.cancel() }
         onListeningChanged(false)
+        onFinishingChanged(false)
     }
 
     fun release() {
@@ -207,8 +264,10 @@ class SpeechCapture(
             lastStartListeningMs = SystemClock.elapsedRealtime()
             trace("startListening #$sessionIndex")
             recognizer.startListening(intent)
+            engineListening = true
             onListeningChanged(true)
         } catch (_: Exception) {
+            engineListening = false
             onListeningChanged(false)
             finish(SpeechCaptureEnd.FAILED)
         }
@@ -223,7 +282,17 @@ class SpeechCapture(
      * salga de modo grabacion y el temporizador se detenga.
      */
     private fun sessionFinished(end: SpeechCaptureEnd, errorCode: Int? = null) {
+        engineListening = false
         if (!isCapturing) return
+
+        // El final que pidio stop(). Llego antes del tope, que es el caso que
+        // queremos: se termina por STOPPED, no por como lo haya llamado el
+        // motor, porque quien termino la captura fue la app.
+        if (stopRequested) {
+            trace("fin de sesion del motor #$sessionIndex tras STOP: end=$end")
+            finish(SpeechCaptureEnd.STOPPED, errorCode)
+            return
+        }
 
         val puedeReiniciar =
             restartOnFinalize &&
@@ -247,8 +316,10 @@ class SpeechCapture(
     private fun finish(end: SpeechCaptureEnd, errorCode: Int? = null) {
         if (!isCapturing) return
         isCapturing = false
+        engineListening = false
         handler.removeCallbacksAndMessages(null)
         onListeningChanged(false)
+        onFinishingChanged(false)
         trace("FIN captura: end=$end sesiones=$sessionIndex texto=\"$text\"")
         onEnded(SpeechCaptureResult(end = end, text = text, errorCode = errorCode))
     }
@@ -346,9 +417,16 @@ class SpeechCapture(
 
         override fun onError(error: Int) {
             when (error) {
-                // Lo provocamos nosotros al cancelar o parar.
-                SpeechRecognizer.ERROR_CLIENT ->
+                // Lo provocamos nosotros al cancelar o parar. Ojo: tras un
+                // stopListening() algunos motores contestan esto en vez de
+                // entregar, asi que el parcial en vuelo se compromete aqui
+                // tambien. Comprometer un parcial que ya recibimos nunca puede
+                // perder texto; no hacerlo si.
+                SpeechRecognizer.ERROR_CLIENT -> {
+                    commitPendingPartial()
+                    onTextChanged(text)
                     sessionFinished(SpeechCaptureEnd.STOPPED, error)
+                }
 
                 // Silencio. NO es fatal en el sentido de que lo capturado se
                 // conserva — pero el motor SI termino, asi que con la capa B
@@ -430,6 +508,14 @@ class SpeechCapture(
         /** Filtro de Logcat para seguir una grabacion entera. */
         private const val TAG = "SpeechCapture"
         private const val RESTART_DELAY_MS = 400L
+
+        /**
+         * Cuanto se le espera al motor su ultimo final despues de stopListening.
+         *
+         * Es un tope, no una pausa: el camino normal es que el final llegue
+         * antes y la captura termine ahi mismo.
+         */
+        private const val STOP_TIMEOUT_MS = 1500L
         private val WHITESPACE = Regex("\\s+")
 
         private val REPEATED_TWO_WORDS = Regex("""\b(\w+\s+\w+)(\s+\1\b)+""", RegexOption.IGNORE_CASE)

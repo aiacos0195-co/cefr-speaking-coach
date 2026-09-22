@@ -47,6 +47,11 @@ data class SessionScreenState(
     val totalSeconds: Int,
     val timeLeft: Int,
     val isRecording: Boolean,
+    /**
+     * Se pidio detener y se espera el ultimo final del motor. El microfono ya
+     * esta cerrado, pero la captura no ha terminado y el texto puede crecer.
+     */
+    val isFinishingCapture: Boolean,
     val statusText: String,
     val liveTranscript: String,
     val finalTranscript: String,
@@ -191,17 +196,27 @@ fun SessionScreen(
 
                     Button(
                         onClick = onToggleRecording,
+                        // Apagado mientras se espera el final: volver a tocarlo
+                        // no adelanta nada, y dejarlo vivo invita a pensar que
+                        // la app se colgo.
+                        enabled = !state.isFinishingCapture,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
                     ) {
                         Icon(Icons.Outlined.Mic, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (state.isRecording) "Stop Recording" else "Start Recording")
+                        Text(
+                            when {
+                                state.isFinishingCapture -> "Processing..."
+                                state.isRecording -> "Stop Recording"
+                                else -> "Start Recording"
+                            }
+                        )
                     }
 
                     Text(
-                        state.statusText,
+                        if (state.isFinishingCapture) "Processing..." else state.statusText,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -305,6 +320,7 @@ fun SessionScreen(
                 Text(
                     when {
                         state.aiLoading -> "Evaluating..."
+                        state.isFinishingCapture -> "Processing..."
                         // Apagado y con motivo. Un boton gris sin explicacion
                         // deja al alumno tocandolo sin saber por que no pasa
                         // nada, que es la misma mentira de pantalla en pequeno.
@@ -386,6 +402,7 @@ fun SessionScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onNewPrompt,
+                    enabled = !state.isFinishingCapture,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.Refresh, contentDescription = null)
@@ -395,6 +412,7 @@ fun SessionScreen(
 
                 OutlinedButton(
                     onClick = onRefreshPromptAi,
+                    enabled = !state.isFinishingCapture,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.AutoAwesome, contentDescription = null)

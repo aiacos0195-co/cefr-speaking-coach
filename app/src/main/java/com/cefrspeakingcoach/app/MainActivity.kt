@@ -253,6 +253,16 @@ fun MainScreen(
     // compara por id— no disparaba nunca. Y dos copias del mismo discurso
     // desvian el promedio de Progress y el criterio que elige Practice Plan.
     var alreadyEvaluated by remember { mutableStateOf(false) }
+
+    // Se pidio detener y se esta esperando el ultimo final del motor. El
+    // microfono ya esta cerrado pero el texto todavia puede crecer, asi que
+    // evaluar aqui seria evaluar una transcripcion a medias.
+    var isFinishingCapture by remember { mutableStateOf(false) }
+
+    // Quien pidio detener: el temporizador o el alumno. Antes el final de la
+    // captura era sincrono y el "Time's up" se escribia despues; ahora llega
+    // por onEnded, asi que el motivo hay que recordarlo.
+    var stoppedByTimeout by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf("") }
     var liveTranscript by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<AiFeedback?>(null) }
@@ -286,6 +296,7 @@ fun MainScreen(
                 transcript = texto
                 liveTranscript = texto
             },
+            onFinishingChanged = { esperando -> isFinishingCapture = esperando },
             onEnded = { resultado ->
                 // El microfono esta cerrado. La pantalla tiene que reflejarlo:
                 // sin esto el boton seguiria en modo grabacion y el temporizador
@@ -301,7 +312,8 @@ fun MainScreen(
                 }
 
                 statusText = when (resultado.end) {
-                    SpeechCaptureEnd.STOPPED -> "Stopped"
+                    SpeechCaptureEnd.STOPPED ->
+                        if (stoppedByTimeout) "Time's up" else "Stopped"
 
                     // Hubo pausa larga PERO hay texto: no es un fallo, es un
                     // turno que se cerro. Decirle "no se detecto voz" a alguien
@@ -359,6 +371,8 @@ fun MainScreen(
         isEvaluating = false
         isRefreshingPrompt = false
         alreadyEvaluated = false
+        isFinishingCapture = false
+        stoppedByTimeout = false
         transcript = ""
         liveTranscript = ""
         spokenSeconds = 0
@@ -385,8 +399,11 @@ fun MainScreen(
                 timeLeft = (totalSeconds - elapsedSec).coerceAtLeast(0)
 
                 if (timeLeft <= 0 && isRecording) {
+                    // Mismo camino que el boton: stop() espera el final y
+                    // onEnded deja la pantalla coherente. El "Time's up" lo
+                    // pone onEnded, porque ahora llega despues.
+                    stoppedByTimeout = true
                     speechCapture.stop()
-                    statusText = "Time's up"
                 }
             }
         }
@@ -410,6 +427,8 @@ fun MainScreen(
         feedback = null
         aiError = null
         alreadyEvaluated = false
+        isFinishingCapture = false
+        stoppedByTimeout = false
         spokenSeconds = 0
         timeLeft = totalSeconds
         // Se marca UNA vez, al empezar. Con la capa B encendida el reconocedor
@@ -594,6 +613,7 @@ fun MainScreen(
                     totalSeconds = totalSeconds,
                     timeLeft = timeLeft,
                     isRecording = isRecording,
+                    isFinishingCapture = isFinishingCapture,
                     statusText = statusText,
                     liveTranscript = liveTranscript,
                     finalTranscript = finalTranscript,
@@ -605,7 +625,8 @@ fun MainScreen(
                     aiError = aiError,
                     aiResult = feedback,
                     canEvaluate = finalTranscript.isNotBlank() && !isRecording &&
-                        !isEvaluating && !isRefreshingPrompt && !alreadyEvaluated,
+                        !isFinishingCapture && !isEvaluating && !isRefreshingPrompt &&
+                        !alreadyEvaluated,
                     alreadyEvaluated = alreadyEvaluated,
                     engineLabel = "Default",
                     speechDetected = liveTranscript.isNotBlank(),
