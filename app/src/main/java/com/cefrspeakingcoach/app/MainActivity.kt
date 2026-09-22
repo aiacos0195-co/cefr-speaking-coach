@@ -263,6 +263,10 @@ fun MainScreen(
     // captura era sincrono y el "Time's up" se escribia despues; ahora llega
     // por onEnded, asi que el motivo hay que recordarlo.
     var stoppedByTimeout by remember { mutableStateOf(false) }
+
+    // El motor confirmo que abrio el microfono en esta captura. Hasta que lo
+    // haga, la pantalla dice "Starting...", no "Listening...".
+    var engineReady by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf("") }
     var liveTranscript by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<AiFeedback?>(null) }
@@ -295,6 +299,17 @@ fun MainScreen(
                 // palabras. Manteniendo los dos al dia, eso no puede pasar.
                 transcript = texto
                 liveTranscript = texto
+            },
+            onListeningChanged = { escuchando ->
+                // Solo el primer READY de la captura. Los reinicios de la capa
+                // B tambien pasan por aqui, y con el hueco ya en el orden de los
+                // 200 ms cambiar el texto en cada uno seria un parpadeo cada
+                // pocos segundos. El hueco de cada reinicio sigue quedando en la
+                // traza, que es donde se mide.
+                if (escuchando && !engineReady) {
+                    engineReady = true
+                    if (isRecording) statusText = "Listening..."
+                }
             },
             onFinishingChanged = { esperando -> isFinishingCapture = esperando },
             onEnded = { resultado ->
@@ -373,6 +388,7 @@ fun MainScreen(
         alreadyEvaluated = false
         isFinishingCapture = false
         stoppedByTimeout = false
+        engineReady = false
         transcript = ""
         liveTranscript = ""
         spokenSeconds = 0
@@ -429,6 +445,7 @@ fun MainScreen(
         alreadyEvaluated = false
         isFinishingCapture = false
         stoppedByTimeout = false
+        engineReady = false
         spokenSeconds = 0
         timeLeft = totalSeconds
         // Se marca UNA vez, al empezar. Con la capa B encendida el reconocedor
@@ -437,7 +454,10 @@ fun MainScreen(
         // tiempo real de la sesion.
         recordingStartMs = SystemClock.elapsedRealtime()
         isRecording = true
-        statusText = "Listening..."
+        // No "Listening..." todavia: el motor aun no ha abierto el microfono.
+        // Decirlo antes de tiempo es invitar al alumno a hablarle a un microfono
+        // cerrado, y esas primeras palabras no las recupera nadie.
+        statusText = "Starting..."
         speechCapture.start()
     }
 

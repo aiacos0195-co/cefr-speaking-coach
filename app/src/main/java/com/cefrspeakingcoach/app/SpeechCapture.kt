@@ -72,7 +72,9 @@ data class SpeechCaptureResult(
  *   pantalla frene la capa B mientras el coach habla o piensa. Irrelevante con
  *   [restartOnFinalize] en false.
  * @param onTextChanged texto acumulado hasta ahora, para pintar en vivo.
- * @param onListeningChanged el microfono esta abierto o no.
+ * @param onListeningChanged el microfono esta abierto o no. El true sale en
+ *   `onReadyForSpeech`, no al pedir turno: entre una cosa y otra hay un hueco
+ *   en el que la pantalla decia "escuchando" y el motor todavia no oia.
  * @param onFinishingChanged estamos esperando el ultimo final del motor
  *   despues de [stop]. Mientras esto es true el microfono ya esta cerrado pero
  *   la captura NO ha terminado: la pantalla tiene que decir "Processing" y no
@@ -292,7 +294,10 @@ class SpeechCapture(
             trace("startListening #$sessionIndex")
             recognizer.startListening(intent)
             engineListening = true
-            onListeningChanged(true)
+            // OJO: aqui NO se avisa que se esta escuchando. startListening()
+            // solo pide turno; el motor tarda en abrir el microfono, y en ese
+            // hueco la pantalla decia "Listening..." mientras el alumno ya
+            // estaba hablando. El aviso sale en onReadyForSpeech.
         } catch (_: Exception) {
             engineListening = false
             onListeningChanged(false)
@@ -382,8 +387,12 @@ class SpeechCapture(
             busyRetries = 0
             sessionReady = true
 
+            // Ahora si: el microfono esta abierto de verdad.
+            onListeningChanged(true)
+
             trace(
                 "READY #$sessionIndex (motor escuchando) arranque=${arranque}ms" +
+                    (if (sessionIndex == 1) " <- Start->READY de la sesion 1" else "") +
                     if (hueco >= 0) " VENTANA SORDA=${hueco}ms" else ""
             )
         }
