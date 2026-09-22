@@ -519,6 +519,18 @@ condiciones que no controlamos, y una lectura no es una muestra.
 **tres lecturas, con el teléfono en la mano y sin ruido**, contando omisiones y
 mutaciones (sin contar contracciones), y vale la peor. Umbral: ≤2 errores.
 
+**El texto de referencia**, tal como lo lee profe Andy. Va escrito aquí porque
+tres lecturas contadas contra tres recuerdos distintos del original no son tres
+lecturas comparables:
+
+> I live in a comfortable apartment in a quiet neighborhood. It has three
+> bedrooms, two bathrooms, a living room, a kitchen, and a small balcony. My
+> favorite place is the living room because it is enormous and has a large
+> window that provides plenty of natural light.
+
+Son **47 palabras**, verificadas. No lleva ninguna contracción, así que la
+regla de no contarlas solo aplicaría si el motor se inventa una.
+
 **El costo es real:** `SpeechRecognizer` no entrega el audio, así que habría que
 grabar en paralelo con `MediaRecorder`, manejar el archivo y subirlo.
 
