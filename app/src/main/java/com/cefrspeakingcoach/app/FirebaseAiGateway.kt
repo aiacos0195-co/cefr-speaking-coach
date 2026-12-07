@@ -101,9 +101,25 @@ object FirebaseAiGateway {
                 // abierto, asi que el razonamiento largo aporta poco y a cambio
                 // hace que el costo dependa de cuanto hable el alumno.
                 //
-                // Si alguna transcripcion sale mal calificada, subir esto a 512
-                // antes que tocar cualquier otra cosa.
-                thinkingConfig = thinkingConfig { thinkingBudget = 0 }
+                // ...o eso se penso. Resulto falso, y el 512 es el arreglo.
+                //
+                // Con el razonamiento en CERO el evaluador no era
+                // reproducible: la misma transcripcion pegada en el campo de
+                // calibracion dio seis veces dos respuestas distintas, tres
+                // B1 con 4/5 y tres A2 con 3/5. Bajar la temperatura de 0.2 a
+                // 0.0 no cambio nada. Con 512 la banda salio B1 las SIETE
+                // veces; lo unico que se mueve es un criterio suelto en +-1.
+                //
+                // O sea que elegir entre A1 y C2 con una rubrica implicita no
+                // es una tarea de esquema fijo: hay un juicio que hacer, y sin
+                // presupuesto para hacerlo el modelo caia de un lado o del
+                // otro del limite entre dos bandas.
+                //
+                // El riesgo que motivo el cero esta comprobado y no se
+                // cumple: una transcripcion de 105 palabras con 512 de
+                // razonamiento devolvio el JSON entero, sin MAX_TOKENS, con
+                // maxOutputTokens en 2048.
+                thinkingConfig = thinkingConfig { thinkingBudget = 512 }
 
                 // Con el razonamiento en cero, esto es todo para el JSON. Da de
                 // sobra para las 5 puntuaciones, 2 fortalezas, 3 mejoras y una
