@@ -189,6 +189,63 @@ aparte, un commit por punto, en este orden:
    *Criterio:* en la traza de la próxima grabación larga, ningún `ON_STOP`
    durante la captura, y ningún hueco que coincida con el apagado de pantalla.
 
+---
+
+**Resultado de los puntos 1 a 4 — 6-dic-2026, S24, teléfono en la mano, cuarto
+en silencio.** Tres lecturas del texto del apartamento (ver 5.8), mismo ritmo,
+Stop justo al terminar.
+
+| Lectura | Sesiones | Fronteras | Errores |
+|---|---|---|---|
+| A1 | 1 | 0 | **1** — falta "and" |
+| A2 | 2 | 1 | **4** — balcony→battery; "My favorite place"→"Blaze" |
+| A3 | 3 | 2 | **7** — "It has three bedrooms"→"sweet bathrooms"; "My favorite place"→"replace" |
+
+Las cuatro pruebas pasan:
+
+- **Detener no pierde la última frase: pasa, y demostrada.** En A3, Stop a los
+  26854 ms con el parcial en "...plenty of natural"; `onEndOfSpeech` a 27023;
+  parcial con "light" a 27047; **FINAL vacío**, y el rescate del parcial lo
+  guardó. Con el código de septiembre esa lectura moría en "plenty of natural".
+- **"Processing" duró 217 ms.** No se alcanza a ver, que es lo que se quería.
+  Y corrobora por otro camino los 181-270 ms que mide la traza entre
+  `onEndOfSpeech` y el final.
+- **`startListening` = `READY` + `BUSY`** en las tres. A3: 3 = 3 + 0.
+- **Start→READY de la sesión 1: 43, 41 y 48 ms.** (Una medición de 415 ms era
+  motor frío justo después de instalar; descartada.)
+- **Reinicio sin retardo: cero BUSY** en los cuatro reinicios reales, todos
+  después de una sesión que sí produjo texto. Los 400 ms se estaban pagando por
+  nada — confirmado en el caso que importa, no solo en silencio.
+
+**Lo que no se arregló, y por qué no se puede.** La ventana sorda bajó de
+~600 ms a 236-342 ms. Pero 240 ms siguen bastando para destruir tres palabras,
+y el desglose dice que ya no hay de dónde recortar:
+
+| Tramo | Tiempo | ¿Es nuestro? |
+|---|---|---|
+| `onEndOfSpeech` → final del motor | 181-270 ms | No |
+| final → `startListening` | ~5 ms | **Sí, y es todo lo que queda** |
+| `startListening` → `READY` | 54-66 ms | No |
+
+Dos tercios son el motor tardando en entregar su final. **La frontera ya no se
+puede acortar, solo eliminar** — y eso es lo que hace la sonda de sesión
+segmentada, que por eso pasa a ser lo siguiente y no un pendiente más.
+
+Y peor: en las tres fronteras el motor volvió a reportar "habla detectada" entre
+10 y 185 ms **después** de haber declarado `onEndOfSpeech`. Decide que dejaste de
+hablar mientras todavía estás hablando, así que la frontera no cae en un
+silencio: cae encima de una palabra.
+
+**Dónde caen los errores.** Todos menos uno, en una frontera de reinicio. La
+excepción es el "and" que falta en A1, que **no tuvo ninguna frontera**. Conviene
+anotarla en vez de redondearla: fija el suelo en ~1 error aunque la frontera
+desaparezca del todo. Sigue dentro del umbral de 2, así que no cambia la
+decisión, pero dice que la sesión segmentada no va a dar cero.
+
+**Y el mismo texto se partió distinto tres veces** — 1, 2 y 3 sesiones, mismo
+ritmo y mismo cuarto. El corte no es determinista. Es, otra vez, por qué una
+lectura no es una muestra.
+
 ### A.2 El ícono sigue siendo el robot verde
 
 El de la plantilla de Android Studio. Hay que hacer uno propio antes de publicar;
@@ -519,6 +576,21 @@ condiciones que no controlamos, y una lectura no es una muestra.
 **tres lecturas, con el teléfono en la mano y sin ruido**, contando omisiones y
 mutaciones (sin contar contracciones), y vale la peor. Umbral: ≤2 errores.
 
+**Medición del 6-dic-2026, con el build del reconocedor ya instalado.** Las tres
+lecturas y su desglose están en A.1. Resumen: 1, 4 y 7 errores; **vale la peor,
+que son 7, y el umbral era 2**. Dos de las tres lecturas se partieron, así que
+no es un caso raro.
+
+⚠️ **Pero la condición no se cierra todavía, y no por duda sobre el número.** El
+hueco que queda en la frontera es latencia del motor, no código nuestro, y
+**todos los errores salvo uno caen en una frontera**. La sonda de sesión
+segmentada es lo único que puede *eliminar* la frontera en vez de acortarla, y
+A1 — una sola sesión, un solo error — muestra qué sale cuando no hay ninguna.
+
+Orden acordado: **la sonda primero, en su propio build.** Si la sesión
+segmentada funciona en el S24, se repiten las tres lecturas y el 5.8 se decide
+con esos números. Si no funciona, el 5.8 entra en la versión 1 y se encarga.
+
 **El texto de referencia**, tal como lo lee profe Andy. Va escrito aquí porque
 tres lecturas contadas contra tres recuerdos distintos del original no son tres
 lecturas comparables:
@@ -620,6 +692,14 @@ encima lleva la capa que a la versión ingenua le faltaba:
 - Rescate del final en blanco: si `onResults` llega vacío, se compromete lo que
   haya en `currentPartialSegment` en lugar de tirarlo
 
+⚠️⚠️ **El rescate del final vacío no es defensivo: es el camino principal.**
+Medido el 6-dic-2026 en el S24, el final del motor llegó **vacío seis de seis
+veces** en las tres lecturas. En este teléfono todo el texto entra por
+`onPartialResults`, y lo comprometen `commitPendingPartial()` y la rama de final
+vacío de `onResults`. Quien toque eso creyendo que cubre un caso de borde deja la
+app sin transcripción — y no lo va a notar en una prueba corta donde el motor sí
+entregue.
+
 Y por debajo de todo eso, independiente del reinicio, están las **ventanas de
 silencio** del intent (`COMPLETE_SILENCE 4000`, `POSSIBLY_COMPLETE 2500`,
 `MINIMUM_LENGTH 1500`), que por sí solas ya toleran pausas de unos cuatro
@@ -627,14 +707,24 @@ segundos dentro de una sola sesión de reconocimiento.
 
 **Son dos capas separables**, y conviene no confundirlas al hablar de esto:
 
-| Capa | Qué da | ¿Reinicia? |
-|---|---|---|
-| Ventanas de silencio | pausas de hasta ~4 s | No |
-| Reinicio con acumulación | pausas de cualquier duración | Sí |
+| Capa | Qué da | En el S24 | ¿Reinicia? |
+|---|---|---|---|
+| Ventanas de silencio | pausas de hasta ~4 s *(lo que promete la API)* | **nada** | No |
+| Reinicio con acumulación | pausas de cualquier duración | todo | Sí |
 
-⚠️ Los extras de silencio son **ignorados por varios fabricantes**. Si en un
-teléfono concreto la capa de ventanas no alcanza, la de reinicio es el plan B y
-tiene que seguir estando disponible.
+⚠️ **Medido en el S24 (6-dic-2026): la capa A no da los ~4 s.** En la lectura A3
+el motor cerró la frase en la pausa de fin de frase después de "quiet
+neighborhood", muy por debajo de un segundo, con `COMPLETE_SILENCE` puesto en
+4000. El extra se ignora en este teléfono y **la capa B está haciendo todo el
+trabajo**.
+
+Esto cierra una duda que quedó abierta en septiembre: el efecto se vio primero en
+una prueba en silencio, donde no valía como evidencia porque nunca hubo habla.
+En A3 sí la hubo.
+
+Los extras se quedan puestos, porque otros fabricantes sí los respetan y los
+~4 s de la tabla son lo que la API promete. Pero **ninguna decisión puede
+apoyarse en ellos**, y en este teléfono la capa B no es el plan B: es el plan.
 
 ## Anexo B — Datos que vas a necesitar
 
