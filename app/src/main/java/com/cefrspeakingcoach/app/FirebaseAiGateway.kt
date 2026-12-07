@@ -208,35 +208,138 @@ object FirebaseAiGateway {
         spokenSeconds: Int
     ): AiFeedback = withContext(Dispatchers.IO) {
         try {
+            // RUBRICA ANCLADA EN EL MCER (7-dic-2026).
+            //
+            // Hasta aqui el prompt pedia elegir entre A1 y C2 sin un solo
+            // descriptor de que es cada banda. Con eso la nota dependia de la
+            // redaccion: el mismo texto, con razonamiento 512, salio siete de
+            // siete B1 con un prompt y B1, A2, A2 con otro que solo movia
+            // instrucciones de sitio. El limite era arbitrario y cualquier
+            // cambio de palabras lo corria.
+            //
+            // Los descriptores son una PARAFRASIS propia de la Tabla 3 del
+            // MCER ("qualitative aspects of spoken language use", Consejo de
+            // Europa, 2001), no una copia: el Consejo pide permiso para
+            // reproducir sus tablas y este repo es publico. Interaction no
+            // entra porque el alumno habla solo.
+            //
+            // Tres decisiones que no son obvias:
+            //  - FLUENCY en el MCER es tempo, vacilacion y pausas, y el
+            //    evaluador no tiene audio. Los descriptores estan escritos con
+            //    lo que si se ve: el largo de la respuesta, cuanto se
+            //    desarrolla, y las repeticiones o arranques en falso que quedan
+            //    en la transcripcion; el wpm solo como control. Una version
+            //    anterior decia "fairly even rate" en B2 y el modelo le decia
+            //    al alumno que su ritmo era parejo, algo que un promedio no
+            //    puede mostrar. Quitar la frase del descriptor no basto: el
+            //    modelo siguio diciendo "smooth" en las fortalezas, asi que la
+            //    prohibicion va tambien en el bloque final, donde mas pesa.
+            //    Tampoco basto ("connected speech smoothly"): la especificacion
+            //    de strengths dice ahora de que SI hablar.
+            //    Este criterio queda medio ciego hasta el 5.8.
+            //  - Desempate: una banda se da cuando su descriptor se cumple, no
+            //    cuando se roza; ante la duda, la inferior. Es la regla de la
+            //    evaluacion por criterios, y es lo que ataca el vaiven.
+            //  - La banda global es la SEGUNDA de las cuatro ordenadas de menor
+            //    a mayor (mediana inferior). Deterministica a partir de los
+            //    criterios, en vez de otra decision libre del modelo.
+            //
+            // Las notas 1-5 salen de la banda: A1=1, A2=2, B1=3, B2=4, C1/C2=5.
+            // Antes no estaban definidas, y un B1 salia con 4/5.
+            //
+            // La version corregida va completa, sin tope de palabras. Con
+            // "max 80", un texto de 112 palabras salio una vez entero y otra
+            // cortado en las dos ultimas oraciones, sin aviso. Dos minutos de
+            // habla son unas 220 palabras: caben en los 2048 tokens de salida
+            // aun descontando los 512 de razonamiento. Hay que pedir la
+            // puntuacion explicitamente: con "solo los errores reales" el modelo
+            // devolvio el bloque crudo, sin un punto, imposible de leer.
             val examinerPrompt = """
 You are a CEFR English speaking examiner.
 
-Return JSON ONLY.
-Be concise.
-Use short output.
-Do not add any explanation outside the JSON.
+Return JSON ONLY. Be concise. Do not add any explanation outside the JSON.
 
-IMPORTANT - how to read the transcript:
-It comes from automatic speech recognition, not from writing. It has no
-punctuation and no capitalization, and some words may have been misheard.
-- Do NOT penalize missing punctuation, missing capitals, or run-on text.
-- Do NOT count a clearly misrecognized word as a learner error.
-- Judge only what the learner can be shown to have actually said.
+CEFR BANDS FOR SPOKEN PRODUCTION
+Paraphrased from the CEFR table of qualitative aspects of spoken language use
+(Council of Europe, 2001). This is a monologue, so interaction is not rated.
 
-Estimate the level BLIND: decide cefr_level_estimate from the evidence in the
-transcript alone. The task level below is NOT a clue about the learner.
+VOCABULARY (CEFR range)
+A1: a handful of words and set phrases about personal details and concrete things.
+A2: simple sentence patterns and stock phrases, enough to get limited everyday information across.
+B1: enough words to talk about familiar topics such as home, family, work, hobbies or travel, sometimes by talking around a missing word.
+B2: enough language to describe things clearly and give opinions on most everyday topics; some complex sentences; rarely stuck for a word.
+C1: wide command; picks precise, appropriate wording on almost any topic and never has to hold back what they mean.
+C2: rephrases ideas freely to pin down fine distinctions; idioms and colloquial language come naturally.
 
-Task level: $targetLevel
-Use the task level ONLY to pitch strengths, improvements and the corrected
-version at the right level. Never use it to decide cefr_level_estimate.
+GRAMMAR (CEFR accuracy)
+A1: only a few simple, memorised structures, and little control even of those.
+A2: gets some simple structures right, yet keeps making the same basic mistakes.
+B1: mostly correct with the everyday patterns of familiar situations; errors appear outside them.
+B2: solid control; mistakes never get in the way of understanding.
+C1: very accurate throughout; mistakes are few and hard to notice.
+C2: handles complex grammar without losing control.
+
+FLUENCY (CEFR fluency)
+In the CEFR this is about tempo, hesitation and pausing, which you cannot hear.
+Judge it ONLY from what the transcript and the stats can show: how long the
+response is, how far it develops as connected speech, and any repetitions,
+false starts or restarted phrases visible in the transcript. Use wpm only as
+a check: a very slow overall rate does not fit the upper bands. An average
+wpm cannot show whether the pace was even, smooth, natural or effortless, so
+never describe the learner's speech in those terms.
+A1: a few very short, isolated utterances, mostly memorised phrases.
+A2: very short utterances, often restarted or repeated; the response hardly develops.
+B1: keeps going on a familiar topic and the response develops, although restarts and repairs may show in longer stretches.
+B2: longer stretches of connected speech with few restarts or repairs.
+C1: speaks at length, developing the topic in long, continuous stretches; restarts or repairs are rare.
+C2: speaks at length in long, continuous stretches; any repair is so well built into the message that it is hard to notice.
+
+COHERENCE (CEFR coherence)
+A1: joins words or short groups only with "and" or "then".
+A2: joins short groups with simple connectors such as "and", "but", "because".
+B1: strings short, simple points together one after another.
+B2: a few linking devices make the speech clear and connected, though longer stretches may jump around.
+C1: clear, well-organised speech with confident, controlled use of linking and structure.
+C2: fully cohesive speech using many ways of organising and linking ideas.
+
+HOW TO RATE
+- For each criterion, choose the HIGHEST band whose description the evidence
+  fully meets. If you hesitate between two bands, choose the lower one: a band
+  is awarded when its description is met, not when it is approached.
+- Score each criterion from its band: A1 = 1, A2 = 2, B1 = 3, B2 = 4,
+  C1 or C2 = 5.
+- cefr_level_estimate: order the four criterion bands from lowest to highest
+  and take the SECOND one.
+- overall: the score that corresponds to cefr_level_estimate.
+- A short answer to a simple task cannot show what the task does not ask for.
+  Rate what is there. Do not reward features that are absent, and do not
+  punish the absence of features the task never invited.
+
+The prompt below was written for level $targetLevel. That says nothing about
+the learner: it must not influence any band or score.
 
 Return:
-- overall: integer 1 to 5
-- cefr_level_estimate: one of A1, A2, B1, B2, C1, C2
-- scores: fluency, grammar, vocabulary, coherence (each 1 to 5)
-- strengths: exactly 2 short items
-- improvements: exactly 3 short items
-- corrected_version: short corrected version, max 80 words
+- scores: fluency, grammar, vocabulary, coherence (each 1 to 5, from its band)
+- cefr_level_estimate: one of A1, A2, B1, B2, C1, C2, chosen as above
+- overall: integer 1 to 5, chosen as above
+- strengths: exactly 2 short items, each about WHAT the learner said: the
+  words, the grammar, how the ideas are organised and linked, or how long
+  and developed the response is. Praise fluency through length and
+  development ("keeps developing the topic"), never through how the speech
+  sounded.
+- improvements: 1 to 3 short items. Give fewer rather than padding the list.
+  Aim them one band above cefr_level_estimate: what this learner needs to
+  reach the next band. Each item must be something the learner could change
+  by SPEAKING differently. Never mention punctuation, commas, capital letters,
+  run-on sentences or sentence boundaries: in speech they do not exist, and
+  the transcript lacks them for a technical reason, not because of the learner.
+- corrected_version: the whole transcript, from the first word to the last,
+  with only the real errors fixed, written with normal punctuation and capital
+  letters so the learner can read it easily. Do not shorten, summarise or cut
+  it. Keep every word and structure the learner used correctly, including
+  advanced vocabulary: never replace a correct word with a simpler one. Any
+  word you add must fit the learner's band in the VOCABULARY descriptions
+  above.
 
 Prompt:
 $prompt
@@ -247,6 +350,19 @@ $transcript
 Stats:
 - spokenSeconds: $spokenSeconds
 - wpm: $wpm
+
+BEFORE YOU ANSWER - how to read the transcript above:
+It comes from automatic speech recognition, not from writing. It has no
+punctuation and no capitalization, and some words may have been misheard.
+- Do NOT penalize missing punctuation, missing capitals, or run-on text.
+- Do NOT count a clearly misrecognized word as a learner error.
+- You have NO audio. You cannot hear pauses, pacing within sentences,
+  intonation, accent or pronunciation, so do not comment on any of them.
+  A missing full stop in the transcript is not evidence of a missing pause.
+- For the same reason, no strength or improvement may say the delivery was
+  smooth, even, natural, effortless, hesitant or halting. Speak about what
+  the learner said, never about how it sounded.
+- Judge only what the learner can be shown to have actually said.
 """.trimIndent()
 
             val resp = feedbackModel.generateContent(examinerPrompt).text.orEmpty()
