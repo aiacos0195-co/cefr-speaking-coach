@@ -1,6 +1,6 @@
 # CEFR Speaking Coach — Guía de pasos
 
-Para profe Andy. **Estado al 22 de septiembre de 2026.**
+Para profe Andy. **Estado al 6 de diciembre de 2026.**
 
 | Paso | Estado |
 |---|---|
@@ -8,7 +8,7 @@ Para profe Andy. **Estado al 22 de septiembre de 2026.**
 | 2 — Firebase con el paquete nuevo | ✅ **Hecho** |
 | 3 — Compilar y probar | ✅ **Hecho** |
 | 4 — Publicar el código en GitHub (GPL v3) | ✅ **Hecho** |
-| 5 — Lo que falta antes de Play | 🔶 En curso (5.1, 5.3, 5.6 y 5.9 hechos) |
+| 5 — Lo que falta antes de Play | 🔴 **5.4 con la fecha vencida** (5.1, 5.3, 5.6 y 5.9 hechos) |
 | Abiertos — A.1 el reconocedor pierde texto, ícono, "PREMIUM ACCESS" | 🔴 **Lo de ahora** |
 
 ---
@@ -315,9 +315,16 @@ tres pantallas traducidas como a la barra.
 
 ### 5.4 Play Console y App Check en producción
 
-⚠️ **Fecha límite: 2 de noviembre de 2026** — quedan unas seis semanas. Después
-de esa fecha, Firebase rechaza toda llamada a Gemini sin token válido de App
-Check.
+🔴 **La fecha límite ya pasó: era el 2 de noviembre de 2026.** Al 6 de
+diciembre llevamos 34 días encima de ella, y la lista de abajo sigue sin marcar.
+Después de esa fecha Firebase rechaza toda llamada a Gemini sin token válido de
+App Check.
+
+**Lo más barato primero: abrir la app y pulsar Evaluate.** Si la evaluación
+responde, la obligatoriedad no ha caído sobre este proyecto todavía y hay margen.
+Si contesta con error de App Check o de permisos, ya cayó, y entonces esto deja
+de ser un pendiente de la lista y se vuelve el primer punto de todo: sin Gemini
+no hay evaluación, y sin evaluación no hay app.
 
 - [ ] Publicar la app (aunque sea en prueba interna)
 - [ ] **Copiar la SHA-256 de la "clave de firma de la app" que muestra Play
