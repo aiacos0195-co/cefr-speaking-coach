@@ -72,7 +72,23 @@ object FirebaseAiGateway {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = feedbackSchema
-                temperature = 0.2f
+
+                // Temperatura CERO. Es lo correcto para un examinador que
+                // puntua contra una rubrica — no hay nada que valga la pena
+                // muestrear en un numero del 1 al 5 — pero OJO con lo que se
+                // espera de ella:
+                //
+                // CERO NO DA REPRODUCIBILIDAD. Medido, no supuesto: seis
+                // corridas del campo de calibracion sobre la misma
+                // transcripcion, tres con 0.2 y tres con 0.0, dieron tres
+                // veces B1 con 4/5 en los cuatro criterios y tres veces A2 con
+                // 3/5 en los cuatro. Bajar la temperatura no movio la aguja.
+                //
+                // Asi que la variacion no viene del muestreo, y no se arregla
+                // por aqui. Importa porque esa banda es lo que el alumno ve y
+                // lo que alimenta las medias de Progress y el "Focus today"
+                // del Practice Plan.
+                temperature = 0.0f
 
                 // Razonamiento apagado. En Gemini 2.5 viene ENCENDIDO por
                 // defecto y sus tokens salen de maxOutputTokens, invisibles.
@@ -80,7 +96,7 @@ object FirebaseAiGateway {
                 // se comia el presupuesto y el JSON se cortaba a medias:
                 // "Content generation stopped. Reason: MAX_TOKENS".
                 //
-                // Para un examinador con esquema fijo y temperature 0.2 la
+                // Para un examinador con esquema fijo y temperatura cero la
                 // tarea es puntuar contra una rubrica, no resolver nada
                 // abierto, asi que el razonamiento largo aporta poco y a cambio
                 // hace que el costo dependa de cuanto hable el alumno.
