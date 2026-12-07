@@ -1,6 +1,6 @@
 # CEFR Speaking Coach — Guía de pasos
 
-Para profe Andy. **Estado al 6 de diciembre de 2026.**
+Para profe Andy. **Estado al 7 de diciembre de 2026.**
 
 | Paso | Estado |
 |---|---|
@@ -8,8 +8,8 @@ Para profe Andy. **Estado al 6 de diciembre de 2026.**
 | 2 — Firebase con el paquete nuevo | ✅ **Hecho** |
 | 3 — Compilar y probar | ✅ **Hecho** |
 | 4 — Publicar el código en GitHub (GPL v3) | ✅ **Hecho** |
-| 5 — Lo que falta antes de Play | 🔴 **5.4 con la fecha vencida** (5.1, 5.3, 5.6 y 5.9 hechos) |
-| Abiertos — A.1 el reconocedor pierde texto, ícono, "PREMIUM ACCESS" | 🔴 **Lo de ahora** |
+| 5 — Lo que falta antes de Play | 🔶 En curso (5.1, 5.3, 5.6 y 5.9 hechos). 5.4 bloquea publicar, no desarrollar |
+| Abiertos — A.6 el evaluador cobra lo que no es del alumno; A.1 la sesión segmentada como camino real | 🔴 **Lo de ahora** (A.2 hecho) |
 
 ---
 
@@ -118,7 +118,8 @@ Van antes que el resto del paso 5.
 **Resuelto lo primero.** `SpeechCapture` es hoy el único reconocedor: las
 sesiones por nivel y AI Conversation corren el mismo código. Las ventanas de
 silencio van siempre puestas, y encima la capa de reinicio con acumulación
-(`SESSION_RESTART_ON_FINALIZE = true`), porque el S24 ignora las ventanas.
+(`SESSION_RESTART_ON_FINALIZE = true`), porque el motor que usa el S24 — el
+de Google, no uno de Samsung (Anexo A) — ignora las ventanas.
 
 > **NO modo continuo.** Reiniciar y coser los trozos a ciegas sigue descartado
 > (Anexo A). La capa que corre hoy es reinicio **con acumulación**, que es otra
@@ -237,19 +238,91 @@ hablar mientras todavía estás hablando, así que la frontera no cae en un
 silencio: cae encima de una palabra.
 
 **Dónde caen los errores.** Todos menos uno, en una frontera de reinicio. La
-excepción es el "and" que falta en A1, que **no tuvo ninguna frontera**. Conviene
-anotarla en vez de redondearla: fija el suelo en ~1 error aunque la frontera
-desaparezca del todo. Sigue dentro del umbral de 2, así que no cambia la
-decisión, pero dice que la sesión segmentada no va a dar cero.
+excepción es el "and" que falta en A1, que **no tuvo ninguna frontera**.
+
+*Corregido el mismo 6-dic, más tarde:* ese "and" casi seguro no es del
+reconocedor. En la primera lectura con la sonda (abajo) profe Andy dijo que se
+lo había saltado él al leer, en el mismo punto del texto. Con un solo caso no se
+podía fijar un suelo de ~1, como se había escrito aquí, y la tercera lectura con
+la sonda salió con **cero** errores. El suelo está entre 0 y 1.
 
 **Y el mismo texto se partió distinto tres veces** — 1, 2 y 3 sesiones, mismo
 ritmo y mismo cuarto. El corte no es determinista. Es, otra vez, por qué una
 lectura no es una muestra.
 
-### A.2 El ícono sigue siendo el robot verde
+---
 
-El de la plantilla de Android Studio. Hay que hacer uno propio antes de publicar;
-también hace falta para la ficha de Play (5.5).
+**La sonda de sesión segmentada — 6-dic-2026, mismo teléfono, mismo texto.**
+
+`EXTRA_SEGMENTED_SESSION` (API 33) le pide al motor que entregue el texto por
+tramos (`onSegmentResults`) **sin cerrar la sesión**. Si lo soporta, no hay
+reinicio y no hay frontera. La sonda va en `SpeechCapture` detrás de
+`SEGMENTED_PROBE`, que además exige `BuildConfig.DEBUG`: no llega a release.
+
+Dos cosas del diseño que conviene no perder:
+
+- `EXTRA_SEGMENTED_SESSION` **no es un booleano**: su valor es el *nombre* de
+  otro extra, que define cuándo termina la sesión. Con `MINIMUM_LENGTH_MILLIS`
+  pasa a significar cuánto dura la sesión entera (la sonda usa 120 000 ms). En
+  el intent de siempre ese mismo extra vale 1500 para la capa A, y cerraría la
+  sesión segmentada al segundo y medio. Por eso la sonda tiene **su propio
+  intent**.
+- La traza registra el caso en que el motor **ignora** la sonda (llega
+  `onResults` y nunca `onSegmentResults`). Sin esa línea, una sonda que no hace
+  nada se parece a una sonda que funciona.
+
+La primera línea de la traza dice qué motor se usó. Salió
+`com.google.android.tts/…GoogleTTSRecognitionService` — ver Anexo A.
+
+| Lectura | Modo | Sesiones | Bordes | Bordes con pérdida | Errores |
+|---|---|---|---|---|---|
+| A1 | capa B | 1 | 0 | — | 0–1 (el "and", ver arriba) |
+| A2 | capa B | 2 | 1 | **1** | 4 |
+| A3 | capa B | 3 | 2 | **2** | 7 |
+| S1 | sonda | 1 | 0 | — | 1 — natural→**un**natural |
+| S2 | sonda | 1 | 3 | **0** | 3 — quiet→choir, two→to, large→lot |
+| S3 | sonda | 1 | 1 | **0** | **0** — 47 de 47 |
+
+Capa B: tres bordes, **los tres** perdieron texto. Sonda: cuatro bordes,
+**ninguno**. En S2 el motor cortó justo después de "neighborhood" y de
+"balcony" — los dos sitios donde A2 y A3 perdían "It has three bedrooms" y "My
+favorite place" — y esta vez llegaron enteros, porque el micrófono no se cierra
+entre tramos.
+
+**La frontera quedó eliminada, no acortada.** Los errores que quedan en S1 y S2
+son mutaciones de calidad del motor, ninguno en un borde. Eso es otro problema
+(5.8). S3 es la primera transcripción perfecta del proyecto.
+
+**Pendiente — la sonda como camino real.** Hoy solo corre en debug. Para la v1
+hay que convertirla en el camino por defecto, con la capa B como respaldo cuando
+el motor la ignore (la traza ya sabe detectar ese caso). La capa B se queda en el
+código pase lo que pase: la documentación dice que el extra "puede no tener
+ningún efecto según el motor", el mismo riesgo que ya nos mordió con las
+ventanas de silencio.
+
+**Pendiente — punto 5, la pantalla.** La comparación B contra C (60 s con el
+apagado de pantalla en 2 minutos, contra el apagado normal) no se ha hecho. Las
+lecturas de arriba duran 25–28 s, por debajo del apagado, así que no dicen nada
+de esto. Medirla con el camino que quede por defecto.
+
+### A.2 El ícono ✅ HECHO (6-dic-2026)
+
+Fuera el robot verde de la plantilla. Burbuja de diálogo blanca con tres barras
+ascendentes sobre el índigo de marca (`#6A5AE0`, `BrandIndigo`): hablar y subir
+de nivel. Se eligió entre cuatro conceptos; el de una "A" con una onda se
+descartó porque a 48 px se leía como una montaña.
+
+- Todo el primer plano cabe en la **zona segura de 72×72** del ícono adaptativo
+  de 108×108; el resto lo recorta la máscara del lanzador, que cambia entre
+  fabricantes.
+- Las barras son **huecos** (`fillType="evenOdd"`), no figuras encima. Por eso
+  `ic_launcher_foreground.xml` sirve también de capa monocroma en Android 13:
+  teñida de un solo color, una barra pintada encima desaparecería.
+- Los `.webp` de las cinco densidades también se regeneraron. Con minSdk 26 no
+  los usa nadie — gana siempre el XML adaptativo — pero tenían el robot dentro y
+  el repo es público.
+
+Para la ficha de Play (5.5) falta un PNG de 512×512; sale del mismo dibujo.
 
 ### A.3 La portada dice "PREMIUM ACCESS"
 
@@ -284,6 +357,83 @@ Ojo al revisar: `formatReminderTime` en `SettingsScreen` ya usa
 `Locale.getDefault()`. Con `"%d:%02d"` no se nota —no hay separador decimal—
 pero es el mismo patrón y conviene dejarlo coherente.
 
+### A.6 El evaluador · PRIORITARIO
+
+Dos problemas distintos, encontrados el 6-dic y medidos el 7-dic. El primero
+está arreglado; el segundo no.
+
+**Cómo se mide: el campo de calibración (solo debug).** Practice Session, debajo
+de Evaluate: se pega un texto y los segundos hablados, y va directo al
+evaluador, sin reconocedor. Mismo prompt, mismo modelo, misma corrutina que una
+evaluación real; lo único distinto es que **no se guarda en el historial**, para
+no ensuciar Progress. Dos campos obligatorios, sin valores por defecto: unos
+segundos inventados serían un wpm inventado entrando al prompt.
+
+Existe porque medir el evaluador con la voz no se puede: dos lecturas del mismo
+texto dan transcripciones distintas, y al cambiar algo del prompt no hay forma
+de saber si la nota cambió por el cambio o por la grabación.
+
+**1. No era reproducible — ARREGLADO.** La transcripción de S1 (46 palabras, con
+"unnatural light"), pegada siempre igual y en la misma sesión:
+
+| `thinkingBudget` | `temperature` | Corridas | Resultado |
+|---|---|---|---|
+| 0 | 0.2 | 3 | A2 3/5 · B1 4/5 · A2 3/5 |
+| 0 | 0.0 | 3 | B1 4/5 · B1 4/5 · A2 3/5 |
+| **512** | 0.0 | **7** | **B1 las siete** |
+
+Con el razonamiento en cero, la misma entrada daba una banda MCER u otra, mitad
+y mitad. Bajar la temperatura no movió nada, así que la variación nunca vino del
+muestreo. Se había asumido que puntuar contra una rúbrica era "tarea de esquema
+fijo" (5.7); elegir entre A1 y C2 sin descriptores resultó ser un juicio, y sin
+presupuesto para hacerlo el modelo caía a un lado u otro del límite entre dos
+bandas contiguas.
+
+Arreglo: `feedbackModel` con **`thinkingBudget = 512`** (`ee23ddf`). La
+temperatura queda en 0 (`d7076e0`): es lo correcto para un examinador, pero
+**no da reproducibilidad por sí sola**, y el comentario del código lo dice.
+
+Queda un temblor de **±1 en un criterio suelto**: Fluency y Grammar dieron 4 en
+las siete; Vocabulary y Coherence alternan 3 y 4. Mucho menos dañino que una
+banda entera, pero no es cero.
+
+El riesgo que había motivado el cero no se cumple: un texto de **105 palabras y
+62 s** con 512 de razonamiento devolvió el JSON completo, sin `MAX_TOKENS`
+(`maxOutputTokens = 2048`). Salió **B2**, una banda por encima del texto corto,
+que es lo esperable de una respuesta más larga y más rica.
+
+⚠️ **Las sesiones evaluadas antes de `ee23ddf` tienen la banda contaminada.**
+Hoy son solo las de prueba de profe Andy, así que no hay alumnos afectados. Pero
+las medias de Progress y el "Focus today" del Practice Plan de este teléfono se
+calcularon con ese ruido.
+
+**2. Cobra lo que no es del alumno — ABIERTO.** El prompt dice, literal:
+
+> It comes from automatic speech recognition, not from writing. It has no
+> punctuation and no capitalization, and some words may have been misheard.
+> Do NOT penalize missing punctuation, missing capitals, or run-on text.
+> Do NOT count a clearly misrecognized word as a learner error.
+
+Y con el texto corto, aun con 512 de razonamiento, el evaluador sigue
+devolviendo "Add proper punctuation", "Fix run-on sentences", y "unnatural
+light" cobrado como error de vocabulario. Con el texto largo, que no traía error
+del reconocedor, las tres mejoras salieron legítimas.
+
+Dos sospechas, por probar con el campo de calibración, una a la vez:
+
+- **La posición.** La instrucción está en mitad del prompt, *antes* de la
+  transcripción, y los modelos pesan más lo que viene al final. Moverla justo
+  después de la transcripción y repetirla dentro de la especificación de
+  `improvements`.
+- **La cuota.** El prompt pide `improvements: exactly 3`. Con un texto corto y
+  casi limpio no hay tres cosas que mejorar, así que hay que rellenar — y se
+  rellena con lo que está a mano. (En una corrida devolvió solo dos, así que la
+  cuota tampoco se cumple.)
+
+*Criterio:* tres corridas sobre la transcripción de S1 sin ninguna mejora que
+hable de puntuación, mayúsculas, oraciones corridas ni de "unnatural", y la
+banda sigue en B1.
+
 ---
 
 ## PASO 5 — Lo que falta antes de publicar en Play
@@ -315,16 +465,19 @@ tres pantallas traducidas como a la barra.
 
 ### 5.4 Play Console y App Check en producción
 
-🔴 **La fecha límite ya pasó: era el 2 de noviembre de 2026.** Al 6 de
-diciembre llevamos 34 días encima de ella, y la lista de abajo sigue sin marcar.
-Después de esa fecha Firebase rechaza toda llamada a Gemini sin token válido de
-App Check.
+🔶 **La fecha que esta guía daba — 2 de noviembre de 2026 — ya pasó**, y la
+lista de abajo sigue sin marcar.
 
-**Lo más barato primero: abrir la app y pulsar Evaluate.** Si la evaluación
-responde, la obligatoriedad no ha caído sobre este proyecto todavía y hay margen.
-Si contesta con error de App Check o de permisos, ya cayó, y entonces esto deja
-de ser un pendiente de la lista y se vuelve el primer punto de todo: sin Gemini
-no hay evaluación, y sin evaluación no hay app.
+**Comprobado el 6 y el 7 de diciembre:** con el build de debug y su token de
+depuración registrado, Evaluate y Refresh Prompt (AI) responden — decenas de
+llamadas a Gemini, ningún error de App Check en Logcat.
+
+Hay que leer bien qué prueba eso, porque es fácil sacar de más: confirma que
+**el camino de desarrollo** funciona. No dice nada del camino de un alumno real,
+que no tiene token de depuración y pasa por Play Integrity — justo el punto de
+la lista que es "el error más difícil de detectar", porque a ti te sigue
+funcionando en debug. Como todavía no hay alumnos, hoy no hay nada roto. Pero
+**esto bloquea publicar**: nada sale a Play sin que esta lista esté hecha.
 
 - [ ] Publicar la app (aunque sea en prueba interna)
 - [ ] **Copiar la SHA-256 de la "clave de firma de la app" que muestra Play
@@ -343,9 +496,12 @@ no hay evaluación, y sin evaluación no hay app.
 
 ### 5.7 Presupuesto de razonamiento en la conversación
 
-`feedbackModel`, `promptBankModel` y `coachingModel` van con
-`thinkingBudget = 0`: son tareas de esquema fijo y el razonamiento solo les
-gastaba presupuesto de salida.
+`promptBankModel` y `coachingModel` van con `thinkingBudget = 0`: son tareas de
+esquema fijo y el razonamiento solo les gastaba presupuesto de salida.
+
+`feedbackModel` **ya no**: va con 512 desde el 7-dic. Se había puesto en cero con
+el mismo argumento, y resultó falso — sin razonamiento la banda MCER salía
+distinta para la misma entrada (A.6). Elegir un nivel no es esquema fijo.
 
 `conversationModel` quedó **sin tocar**, con el razonamiento por defecto de
 Gemini 2.5 y `maxOutputTokens = 1500`. Funciona, así que no se cambió en la
@@ -598,6 +754,30 @@ Orden acordado: **la sonda primero, en su propio build.** Si la sesión
 segmentada funciona en el S24, se repiten las tres lecturas y el 5.8 se decide
 con esos números. Si no funciona, el 5.8 entra en la versión 1 y se encarga.
 
+**Medición con la sonda — 6-dic-2026.** La sesión segmentada funciona (A.1).
+Las tres lecturas: **1, 3 y 0 errores**. Vale la peor, **3, y el umbral era 2**.
+
+Al pie de la letra, el criterio dice que el 5.8 entra en la versión 1. Queda
+escrito así para que no parezca que se ajustó el criterio al resultado.
+
+**Decisión de profe Andy, 6-dic: no se encarga todavía.** Las razones:
+
+- El criterio se escribió para medir el **daño de los reinicios**, y ese daño
+  ahora es cero: cuatro bordes con la sonda, ninguno perdió texto.
+- Lo que queda son tres mutaciones — quiet→choir, two→to, large→lot —
+  repartidas 0, 1 y 3 entre las lecturas. Con tres pasadas esa dispersión es
+  demasiada para fijar nada.
+- Y lo que importa no es el conteo de palabras sino **la nota**. Con un solo
+  error del reconocedor, el evaluador lo cobró como error de vocabulario del
+  alumno y además descontó por puntuación. Hasta que eso se arregle (A.6) no se
+  puede separar cuánto de una nota baja es el reconocedor y cuánto es un
+  evaluador que lee habla como si fuera escritura.
+
+**Orden:** arreglar el evaluador (A.6), volver a medir, y decidir el 5.8 con el
+criterio aplicado a la nota. El 5.8 es caro — captura nueva, prompt a calibrar
+desde cero, la voz del alumno saliendo del teléfono — y no se paga antes de
+saber si hace falta.
+
 **El texto de referencia**, tal como lo lee profe Andy. Va escrito aquí porque
 tres lecturas contadas contra tres recuerdos distintos del original no son tres
 lecturas comparables:
@@ -673,11 +853,16 @@ reiniciar el teléfono `BootReceiver` vuelve a registrarla a los 66 segundos.
 | Dónde vive el modelo | Descarga desde tu GitHub Releases | Sacar 95 MB del APK |
 | ElevenLabs | Descartado | Voces protegidas |
 | Reinicio **ingenuo** del reconocedor | Descartado | Reiniciar y coser sin merge ni dedup perdía y duplicaba texto |
-| Reinicio **con acumulación** | En uso en AI Conversation | Con merge por prefijo y dedup encima, sí funciona. Ver la nota de abajo |
+| Reinicio **con acumulación** | En uso en `SpeechCapture` (sesiones y AI Conversation) | Con merge por prefijo y dedup encima, sí funciona. Ver la nota de abajo |
 | Licencia | **GPL v3, código público** | espeak-ng (GPL) va dentro de sherpa-onnx |
 | `applicationId` | `com.cefrspeakingcoach.app` | Play rechaza `com.example` |
 | Voz de James | `sid 92` en libritts_r (antes 8) | Afinada de oído, 20-sep-2026 |
 | `tts-server` / ElevenLabs | Borrado del disco y de GitHub, llave revocada | Motor descartado; no dejar credenciales sueltas |
+| Motor de reconocimiento | **Es el de Google**, no uno de Samsung: `com.google.android.tts` | Lo registra la sonda. Sigue a la versión de esa app, no al fabricante (ver la nota) |
+| Sesión segmentada (`EXTRA_SEGMENTED_SESSION`) | Elimina la frontera de reinicio. Hoy solo en debug; pasa a camino real (A.1) | Cuatro bordes medidos, cero pérdidas, contra tres de tres con la capa B |
+| `thinkingBudget` del evaluador | **512**, no 0 | Con 0 la banda MCER salía distinta para la misma entrada (A.6) |
+| `temperature` del evaluador | 0 | Correcto para una rúbrica, pero **no** da reproducibilidad por sí sola: medido |
+| Ícono | Burbuja con tres barras, índigo de marca | Hablar y subir de nivel; legible a 48 px (A.2) |
 
 ### Nota sobre el reconocimiento de voz — leer antes de tocarlo
 
@@ -690,14 +875,17 @@ acumulada en cada sesión en vez de solo lo nuevo, y otras veces devuelven un
 final en blanco aunque las palabras sí hayan llegado por los parciales. Pegar a
 ciegas duplicaba lo primero y perdía lo segundo.
 
-Lo que corre hoy en `AIConversationScreen` **sí reinicia**, y funciona porque
-encima lleva la capa que a la versión ingenua le faltaba:
+Lo que corre hoy en `SpeechCapture` — el único reconocedor de la app, extraído
+de `AIConversationScreen` — **sí reinicia**, y funciona porque encima lleva la
+capa que a la versión ingenua le faltaba:
 
-- `appendCommittedSegment` con merge por prefijo: si el segmento nuevo contiene
-  al anterior como prefijo, lo reemplaza en vez de sumarlo
-- `normalizeForDedup` contra repeticiones, no solo contra la inmediata anterior
-- Rescate del final en blanco: si `onResults` llega vacío, se compromete lo que
-  haya en `currentPartialSegment` en lugar de tirarlo
+- `appendSegment` con merge por prefijo: si el segmento nuevo contiene al
+  anterior como prefijo, lo reemplaza en vez de sumarlo
+- `dedupKey` y `normalizeTranscript` contra repeticiones, no solo contra la
+  inmediata anterior
+- Rescate del final en blanco: si `onResults` llega vacío,
+  `commitPendingPartial()` compromete lo que haya en `currentPartial` en lugar
+  de tirarlo
 
 ⚠️⚠️ **El rescate del final vacío no es defensivo: es el camino principal.**
 Medido el 6-dic-2026 en el S24, el final del motor llegó **vacío seis de seis
@@ -707,23 +895,37 @@ vacío de `onResults`. Quien toque eso creyendo que cubre un caso de borde deja 
 app sin transcripción — y no lo va a notar en una prueba corta donde el motor sí
 entregue.
 
+Con la sesión segmentada es distinto: el texto llega en los tramos de
+`onSegmentResults`, y esos **sí vienen llenos** (en las tres lecturas, solo uno
+vacío, al arrancar y antes de hablar). Pero el rescate se queda: es lo que
+sostiene el camino de reinicio, que sigue siendo el respaldo.
+
 Y por debajo de todo eso, independiente del reinicio, están las **ventanas de
 silencio** del intent (`COMPLETE_SILENCE 4000`, `POSSIBLY_COMPLETE 2500`,
 `MINIMUM_LENGTH 1500`), que por sí solas ya toleran pausas de unos cuatro
 segundos dentro de una sola sesión de reconocimiento.
 
-**Son dos capas separables**, y conviene no confundirlas al hablar de esto:
+**Son capas separables**, y conviene no confundirlas al hablar de esto:
 
-| Capa | Qué da | En el S24 | ¿Reinicia? |
+| Capa | Qué da | En el S24 (motor de Google) | ¿Reinicia? |
 |---|---|---|---|
 | Ventanas de silencio | pausas de hasta ~4 s *(lo que promete la API)* | **nada** | No |
-| Reinicio con acumulación | pausas de cualquier duración | todo | Sí |
+| Reinicio con acumulación | pausas de cualquier duración | funciona, pero pierde texto en cada frontera | Sí |
+| Sesión segmentada | pausas de cualquier duración **sin frontera** | **funciona**: cero pérdidas en cuatro bordes | No |
 
 ⚠️ **Medido en el S24 (6-dic-2026): la capa A no da los ~4 s.** En la lectura A3
 el motor cerró la frase en la pausa de fin de frase después de "quiet
 neighborhood", muy por debajo de un segundo, con `COMPLETE_SILENCE` puesto en
-4000. El extra se ignora en este teléfono y **la capa B está haciendo todo el
-trabajo**.
+4000. El extra se ignora y **la capa B está haciendo todo el trabajo**.
+
+⚠️ **Y no es el teléfono: es el motor.** La sonda registra qué servicio de
+reconocimiento se usa, y en el S24 es
+`com.google.android.tts/com.google.android.apps.speech.tts.googletts.service.GoogleTTSRecognitionService`
+— Speech Services de Google, no un motor de Samsung. Hasta el 6-dic esta guía
+decía "el S24 ignora las ventanas"; quien las ignora es Google. Importa por dos
+cosas: el comportamiento sigue a la **versión de esa app**, que se actualiza
+sola desde Play, no al fabricante; y **cualquier teléfono con el mismo servicio
+se va a comportar igual**, sea Samsung o no.
 
 Esto cierra una duda que quedó abierta en septiembre: el efecto se vio primero en
 una prueba en silencio, donde no valía como evidencia porque nunca hubo habla.
@@ -731,7 +933,8 @@ En A3 sí la hubo.
 
 Los extras se quedan puestos, porque otros fabricantes sí los respetan y los
 ~4 s de la tabla son lo que la API promete. Pero **ninguna decisión puede
-apoyarse en ellos**, y en este teléfono la capa B no es el plan B: es el plan.
+apoyarse en ellos**, y con el motor de Google la capa B no es el plan B: es el
+plan — mientras la sesión segmentada no pase a ser el camino por defecto (A.1).
 
 ## Anexo B — Datos que vas a necesitar
 
@@ -742,12 +945,20 @@ apoyarse en ellos**, y en este teléfono la capa B no es el plan B: es el plan.
 - **Paquete:** `com.cefrspeakingcoach.app`
 - **Reempaquetar un modelo:** `python tools\repack_model.py <archivo.tar.bz2> <salida.zip>`
 - **Defaults de voz:** `SherpaVoiceCatalog.kt` → `DEFAULT_SPEAKER_IDS`
+- **Motor de reconocimiento del S24:** `com.google.android.tts/…GoogleTTSRecognitionService` (Speech Services de Google). La traza lo escribe en su primera línea
+- **Traza del reconocedor:** Logcat, filtro `SpeechCapture`. Solo en debug
+- **Sonda de sesión segmentada:** `SEGMENTED_PROBE` en el `companion` de `SpeechCapture.kt`. Exige además `BuildConfig.DEBUG`
+- **Campo de calibración del evaluador:** Practice Session, debajo de Evaluate, solo en debug. No guarda en el historial (A.6)
+- **Texto de referencia** para medir el reconocedor: en el 5.8, 47 palabras
 
 ## Anexo C — Si algo falla
 
 | Síntoma | Causa probable |
 |---|---|
 | El coach no responde en AI Conversation | Token de depuración de App Check. **Cambia cada vez que desinstalas la app o borras sus datos** — hay que registrar el nuevo en Firebase → App Check → Administrar tokens de depuración |
+| "AI evaluation failed: Gemini Developer API is overloaded" | **Un 503 de Google, transitorio**, no un fallo nuestro. Esperar unos segundos y reintentar. El manejo de errores lo muestra bien y no se cuelga. *Pendiente:* el mensaje sale en inglés y con el texto crudo de Google |
+| La misma transcripción da una banda MCER distinta cada vez | `thinkingBudget` del evaluador en 0. Tiene que estar en 512 (A.6). **Bajar la temperatura no lo arregla** — medido |
+| El evaluador pide puntuación o cobra una palabra mal reconocida | Abierto (A.6, punto 2). No es error del alumno |
 | `grep` "no se reconoce como cmdlet" al leer logs | PowerShell corta la tubería antes de `adb`. Va todo dentro de comillas: `adb shell "dumpsys alarm \| grep ..."` |
 | El APK instalado no tiene el cambio | **Run de Studio no escribe en `app/build/outputs/apk/debug/`.** Generar con Build → Build APK(s) y mirar la fecha del archivo |
 | `PFTBT: Transport rejected backup ... skipping`, con `status: 0` | **Causa no informada por el transporte.** Google rechaza ~90 ms después del intento, sin una sola línea de progreso. Probable límite de frecuencia tras dos copias forzadas la noche anterior. Qué hacer: **medir con el transporte local**, no con el de Google |
