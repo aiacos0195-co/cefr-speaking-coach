@@ -9,7 +9,7 @@ Para profe Andy. **Estado al 7 de diciembre de 2026.**
 | 3 — Compilar y probar | ✅ **Hecho** |
 | 4 — Publicar el código en GitHub (GPL v3) | ✅ **Hecho** |
 | 5 — Lo que falta antes de Play | 🔶 En curso (5.1, 5.3, 5.6 y 5.9 hechos). 5.4 bloquea publicar, no desarrollar |
-| Abiertos — A.6 el evaluador cobra lo que no es del alumno; A.1 la sesión segmentada como camino real | 🔴 **Lo de ahora** (A.2 hecho) |
+| Abiertos — A.1 la sesión segmentada como camino real; A.7 puntuación automática del reconocedor | 🔴 **Lo de ahora** (A.2 y A.6 hechos) |
 
 ---
 
@@ -279,9 +279,13 @@ La primera línea de la traza dice qué motor se usó. Salió
 | A1 | capa B | 1 | 0 | — | 0–1 (el "and", ver arriba) |
 | A2 | capa B | 2 | 1 | **1** | 4 |
 | A3 | capa B | 3 | 2 | **2** | 7 |
-| S1 | sonda | 1 | 0 | — | 1 — natural→**un**natural |
+| S1 | sonda | 1 | 0 | — | **0** — ver la nota de abajo |
 | S2 | sonda | 1 | 3 | **0** | 3 — quiet→choir, two→to, large→lot |
 | S3 | sonda | 1 | 1 | **0** | **0** — 47 de 47 |
+
+*Corrección del 7-dic:* S1 figuraba con un error, natural→**un**natural. Profe
+Andy aclaró que fue su pronunciación y que el motor la transcribió tal cual: ahí
+el motor no se equivocó (A.6, punto 2).
 
 Capa B: tres bordes, **los tres** perdieron texto. Sonda: cuatro bordes,
 **ninguno**. En S2 el motor cortó justo después de "neighborhood" y de
@@ -289,8 +293,8 @@ Capa B: tres bordes, **los tres** perdieron texto. Sonda: cuatro bordes,
 favorite place" — y esta vez llegaron enteros, porque el micrófono no se cierra
 entre tramos.
 
-**La frontera quedó eliminada, no acortada.** Los errores que quedan en S1 y S2
-son mutaciones de calidad del motor, ninguno en un borde. Eso es otro problema
+**La frontera quedó eliminada, no acortada.** Los errores que quedan, todos en
+S2, son mutaciones de calidad del motor, ninguno en un borde. Eso es otro problema
 (5.8). S3 es la primera transcripción perfecta del proyecto.
 
 **Pendiente — la sonda como camino real.** Hoy solo corre en debug. Para la v1
@@ -357,10 +361,11 @@ Ojo al revisar: `formatReminderTime` en `SettingsScreen` ya usa
 `Locale.getDefault()`. Con `"%d:%02d"` no se nota —no hay separador decimal—
 pero es el mismo patrón y conviene dejarlo coherente.
 
-### A.6 El evaluador · PRIORITARIO
+### A.6 El evaluador ✅ HECHO (7-dic-2026)
 
-Dos problemas distintos, encontrados el 6-dic y medidos el 7-dic. El primero
-está arreglado; el segundo no.
+Tres problemas, encontrados el 6-dic y arreglados el 7-dic: la nota no era
+reproducible, cobraba lo que no es del alumno, y no había rúbrica. Commits
+`d7076e0`, `ee23ddf` y `6854975`.
 
 **Cómo se mide: el campo de calibración (solo debug).** Practice Session, debajo
 de Evaluate: se pega un texto y los segundos hablados, y va directo al
@@ -397,42 +402,149 @@ Queda un temblor de **±1 en un criterio suelto**: Fluency y Grammar dieron 4 en
 las siete; Vocabulary y Coherence alternan 3 y 4. Mucho menos dañino que una
 banda entera, pero no es cero.
 
-El riesgo que había motivado el cero no se cumple: un texto de **105 palabras y
+El riesgo que había motivado el cero no se cumple: un texto de **112 palabras y
 62 s** con 512 de razonamiento devolvió el JSON completo, sin `MAX_TOKENS`
 (`maxOutputTokens = 2048`). Salió **B2**, una banda por encima del texto corto,
-que es lo esperable de una respuesta más larga y más rica.
+con el prompt de entonces. Con la rúbrica (punto 3) los dos salen B2: más largo y
+con más vocabulario no basta si no cumple ningún descriptor de C1.
 
 ⚠️ **Las sesiones evaluadas antes de `ee23ddf` tienen la banda contaminada.**
 Hoy son solo las de prueba de profe Andy, así que no hay alumnos afectados. Pero
 las medias de Progress y el "Focus today" del Practice Plan de este teléfono se
 calcularon con ese ruido.
 
-**2. Cobra lo que no es del alumno — ABIERTO.** El prompt dice, literal:
+**2. Cobraba lo que no es del alumno — ARREGLADO.** Con el texto corto, aun con
+512 de razonamiento, el evaluador devolvía "Add proper punctuation" y "Fix
+run-on sentences": le cobraba al alumno que la transcripción no traiga puntos,
+y el reconocedor nunca los pone. Tres cambios del prompt:
 
-> It comes from automatic speech recognition, not from writing. It has no
-> punctuation and no capitalization, and some words may have been misheard.
-> Do NOT penalize missing punctuation, missing capitals, or run-on text.
-> Do NOT count a clearly misrecognized word as a learner error.
+- **La posición.** Cómo leer la transcripción va al final, después de los
+  datos, donde más pesa.
+- **La cuota.** `improvements` pasó de "exactly 3" a **1 a 3**, "menos antes
+  que relleno". Con un texto corto y limpio no hay tres cosas que mejorar, y se
+  rellenaba con lo que estaba a mano.
+- **Sin audio.** Una línea dice que no oye pausas, ritmo, entonación, acento ni
+  pronunciación, y que no opine de eso.
 
-Y con el texto corto, aun con 512 de razonamiento, el evaluador sigue
-devolviendo "Add proper punctuation", "Fix run-on sentences", y "unnatural
-light" cobrado como error de vocabulario. Con el texto largo, que no traía error
-del reconocedor, las tres mejoras salieron legítimas.
+En las 13 corridas del punto 3 no salió ni una mejora de puntuación,
+mayúsculas u oraciones corridas.
 
-Dos sospechas, por probar con el campo de calibración, una a la vez:
+**Corrección de profe Andy, 7-dic: "unnatural light" no fue el reconocedor.**
+Esta guía lo trataba como error del motor. Fue la pronunciación de profe Andy,
+y el motor la transcribió tal cual, así que el evaluador hizo bien en
+corregirlo. Lo que el caso sí muestra es el límite del 5.8: sin audio, el
+evaluador no distingue una palabra mal pronunciada de una mal reconocida, y no
+puede decirle al alumno que lo que falló fue la pronunciación.
 
-- **La posición.** La instrucción está en mitad del prompt, *antes* de la
-  transcripción, y los modelos pesan más lo que viene al final. Moverla justo
-  después de la transcripción y repetirla dentro de la especificación de
-  `improvements`.
-- **La cuota.** El prompt pide `improvements: exactly 3`. Con un texto corto y
-  casi limpio no hay tres cosas que mejorar, así que hay que rellenar — y se
-  rellena con lo que está a mano. (En una corrida devolvió solo dos, así que la
-  cuota tampoco se cumple.)
+*Criterio original:* tres corridas sobre S1 sin mejoras de puntuación,
+mayúsculas, oraciones corridas ni de "unnatural", y la banda en B1. Cómo quedó:
+lo de la puntuación se cumple. Lo de "unnatural" se retira por la corrección de
+arriba. Lo de B1 se sustituye: venía de un prompt sin descriptores, y con la
+rúbrica del punto 3 la misma transcripción sale B2 las tres veces. Queda
+escrito así para que no parezca que se movió el criterio para que pasara.
 
-*Criterio:* tres corridas sobre la transcripción de S1 sin ninguna mejora que
-hable de puntuación, mayúsculas, oraciones corridas ni de "unnatural", y la
-banda sigue en B1.
+**3. No había rúbrica — ARREGLADO (`6854975`).** El prompt pedía elegir entre
+A1 y C2 sin un solo descriptor. Con eso la nota dependía de la redacción: con
+razonamiento 512, la misma transcripción salió siete de siete B1 con un prompt,
+y B1, A2, A2 con otro que solo cambiaba instrucciones de sitio.
+
+Ahora el prompt trae descriptores de las seis bandas para cada criterio,
+**parafraseados** de la Tabla 3 del MCER ("qualitative aspects of spoken
+language use", Consejo de Europa, 2001). Paráfrasis y no copia: el Consejo pide
+permiso para reproducir sus tablas y este repo es público. Interaction no entra
+porque el alumno habla solo.
+
+| Criterio en la app | Columna del MCER |
+|---|---|
+| Vocabulary | Range |
+| Grammar | Accuracy |
+| Fluency | Fluency |
+| Coherence | Coherence |
+
+Las reglas, todas escritas en el prompt:
+
+- Por criterio, la banda más alta cuyo descriptor se cumple **completo**. Ante
+  la duda entre dos, la inferior: una banda se da cuando se cumple, no cuando
+  se roza.
+- La nota de cada criterio sale de su banda: A1 = 1, A2 = 2, B1 = 3, B2 = 4,
+  C1 o C2 = 5.
+- El nivel estimado es la **segunda** de las cuatro bandas ordenadas de menor a
+  mayor (mediana inferior), y Overall es la nota de ese nivel. La banda global
+  sale de los criterios, no de otra decisión libre del modelo.
+- Las mejoras apuntan a la banda siguiente, y solo a cosas que se cambian
+  hablando.
+- La versión corregida es la transcripción **completa**, con puntuación normal
+  y solo los errores reales corregidos. Conserva toda palabra correcta,
+  vocabulario avanzado incluido. Sin tope de palabras: con "max 80", el texto
+  de 112 palabras salió una vez entero y otra cortado en las dos últimas
+  oraciones, sin aviso. La puntuación hay que pedirla: sin pedirla, el modelo
+  devolvió el bloque crudo.
+
+**Decisión de profe Andy:** ceñirse a los descriptores al pie de la letra,
+aunque un texto parezca mejor; si no, la rúbrica no sirve. Por eso T3, con más
+vocabulario que T2, se queda en B2 como T2: nada en él cumple un descriptor de
+C1.
+
+**Fluency sin audio.** En el MCER es tempo, vacilación y pausas, y nada de eso
+se oye. Los descriptores están escritos con lo que el texto sí muestra: el
+largo de la respuesta, cuánto se desarrolla, y las repeticiones o arranques en
+falso que quedan en la transcripción; el wpm solo como control. El primer
+borrador decía "fairly even rate" en B2, y el evaluador le dijo al alumno que
+su ritmo era parejo, algo que un promedio no puede mostrar. Quitar la frase del
+descriptor no bastó ("smooth connected speech"), ni prohibirla en el bloque
+final ("connected speech smoothly"). Lo que funcionó fue decir en la
+especificación de `strengths` de qué **sí** hablar: lo que dijo el alumno, no
+cómo sonó. Este criterio sigue medio ciego hasta el 5.8.
+
+⚠️ **Y una de esas señales la borra nuestro propio código.**
+`normalizeTranscript` (`SpeechCapture`) colapsa palabras y frases repetidas
+("house house" → "house") antes de que el texto llegue al evaluador. Se hizo
+para borrar los duplicados que metía el motor al reiniciar. Con la sesión
+segmentada ya no hay reinicios, así que lo que borra ahora son repeticiones
+reales del alumno. Revisarlo cuando la sonda pase a camino real (A.1).
+
+**Resultados** (campo de calibración; textos en el Anexo B):
+
+| Texto | Prompt | Banda | F / G / V / C |
+|---|---|---|---|
+| T1 — 26 palabras, 20 s, errores de artículo, plural y sujeto | borrador | A2 · A2 | 3/2/2/2 · 2/2/2/2 |
+| T1 | final | A2 | 2/2/2/2 |
+| T2 — transcripción de S1, 27 s | borrador | B2 · B2 · B2 | 4/4/4/4 · 4/4/4/3 · 4/4/4/3 |
+| T3 — 112 palabras, 62 s | borrador | B2 · B2 | 4/4/4/3 · 4/4/4/4 |
+| T3 | ajustes intermedios | B2 · B2 · B2 | 4/4/4/3 · 4/4/4/4 · 4/4/4/4 |
+| T3 | final | B2 · B2 | 4/4/4/4 · 4/4/4/4 |
+
+Trece corridas: la banda no cambió en ninguna repetición. Lo que se mueve es un
+criterio suelto, ±1, y la mediana inferior lo absorbe. Las versiones corregidas
+conservan "enormous", "large" y "provides plenty of natural light", y la de T1
+corrige solo lo que hace falta: "I live in a house. The house is big. I have
+two bedrooms…".
+
+⚠️ **La escala de números cambió.** Antes un B1 salía con 4/5; ahora 4/5 es B2.
+Las notas del historial anteriores a `6854975` no son comparables con las
+nuevas, y las anteriores a `ee23ddf` ya tenían la banda contaminada.
+
+### A.7 Puntuación automática en la transcripción · POR PROBAR
+
+Idea de profe Andy (7-dic): al dictarle a la app de Claude, la transcripción
+sale con puntos y comas. Android lo ofrece desde la API 33, la misma de la
+sesión segmentada: `RecognizerIntent.EXTRA_ENABLE_FORMATTING`, con
+`FORMATTING_OPTIMIZE_QUALITY` o `FORMATTING_OPTIMIZE_LATENCY`. Pide
+puntuación y mayúsculas que nadie dijo en voz alta.
+
+Antes de tocarlo:
+
+- **Puede no hacer nada.** Como con las ventanas de silencio, el motor decide
+  si respeta el extra. Se prueba con la traza, igual que la sonda.
+- **El deduplicado compara texto.** `dedupKey` pasa a minúsculas pero no quita
+  la puntuación: "balcony." y "balcony" dejan de ser iguales. Lo mismo con la
+  fusión por prefijo. Hay que normalizar antes de comparar.
+- **El prompt del evaluador dice que la transcripción no trae puntuación.** Si
+  la trae, hay que cambiarlo y aclarar que esa puntuación la puso el motor: no
+  es del alumno y no se cobra ni se premia.
+- **Gana el alumno al leer, no la nota.** Su transcripción con puntos se lee
+  mejor. Para el evaluador, esos puntos son una suposición del motor, no algo
+  que el alumno marcó.
 
 ---
 
@@ -697,6 +809,9 @@ límites que no se arreglan con prompts:
 
 - Los errores del reconocedor llegan mezclados con los del alumno. El prompt ya
   le pide a Gemini que no los penalice, pero eso es mitigar, no resolver.
+- Y al revés: una palabra mal **pronunciada** que el motor transcribe fiel
+  ("unnatural light", 7-dic) llega como error de vocabulario, y el evaluador no
+  puede decirle al alumno que lo que falló fue la pronunciación.
 - **La pronunciación no se puede medir.** Por eso se quitó del esquema: pedirle
   una nota a un modelo que solo ve texto le obligaba a inventarla.
 
@@ -757,6 +872,10 @@ con esos números. Si no funciona, el 5.8 entra en la versión 1 y se encarga.
 **Medición con la sonda — 6-dic-2026.** La sesión segmentada funciona (A.1).
 Las tres lecturas: **1, 3 y 0 errores**. Vale la peor, **3, y el umbral era 2**.
 
+*Corrección del 7-dic:* el error de S1 era el "unnatural", y fue pronunciación
+de profe Andy, no del motor (A.6, punto 2). Las lecturas quedan en **0, 3 y 0**;
+la peor sigue siendo 3.
+
 Al pie de la letra, el criterio dice que el 5.8 entra en la versión 1. Queda
 escrito así para que no parezca que se ajustó el criterio al resultado.
 
@@ -764,17 +883,20 @@ escrito así para que no parezca que se ajustó el criterio al resultado.
 
 - El criterio se escribió para medir el **daño de los reinicios**, y ese daño
   ahora es cero: cuatro bordes con la sonda, ninguno perdió texto.
-- Lo que queda son tres mutaciones — quiet→choir, two→to, large→lot —
-  repartidas 0, 1 y 3 entre las lecturas. Con tres pasadas esa dispersión es
-  demasiada para fijar nada.
-- Y lo que importa no es el conteo de palabras sino **la nota**. Con un solo
-  error del reconocedor, el evaluador lo cobró como error de vocabulario del
-  alumno y además descontó por puntuación. Hasta que eso se arregle (A.6) no se
-  puede separar cuánto de una nota baja es el reconocedor y cuánto es un
-  evaluador que lee habla como si fuera escritura.
+- Lo que queda son tres mutaciones — quiet→choir, two→to, large→lot —, las
+  tres en una sola lectura (S2); las otras dos salieron sin error del motor.
+  Con tres pasadas esa dispersión es demasiada para fijar nada.
+- Y lo que importa no es el conteo de palabras sino **la nota**. En S1 el
+  evaluador descontó por puntuación, que no es del alumno, y cobró "unnatural"
+  como error de vocabulario. (Ese cobro era legítimo —fue pronunciación de
+  profe Andy, ver A.6—, pero el evaluador no tenía cómo saber de dónde venía.)
+  Hasta que eso se arreglara (A.6) no se podía separar cuánto de una nota baja
+  es el reconocedor y cuánto es un evaluador que lee habla como si fuera
+  escritura.
 
 **Orden:** arreglar el evaluador (A.6), volver a medir, y decidir el 5.8 con el
-criterio aplicado a la nota. El 5.8 es caro — captura nueva, prompt a calibrar
+criterio aplicado a la nota. **A.6 quedó arreglado el 7-dic; falta volver a
+medir con voz y decidir.** El 5.8 es caro — captura nueva, prompt a calibrar
 desde cero, la voz del alumno saliendo del teléfono — y no se paga antes de
 saber si hace falta.
 
@@ -862,6 +984,9 @@ reiniciar el teléfono `BootReceiver` vuelve a registrarla a los 66 segundos.
 | Sesión segmentada (`EXTRA_SEGMENTED_SESSION`) | Elimina la frontera de reinicio. Hoy solo en debug; pasa a camino real (A.1) | Cuatro bordes medidos, cero pérdidas, contra tres de tres con la capa B |
 | `thinkingBudget` del evaluador | **512**, no 0 | Con 0 la banda MCER salía distinta para la misma entrada (A.6) |
 | `temperature` del evaluador | 0 | Correcto para una rúbrica, pero **no** da reproducibilidad por sí sola: medido |
+| Rúbrica del evaluador | Descriptores MCER parafraseados (Tabla 3); nivel = mediana inferior de los cuatro criterios | Sin descriptores, la banda dependía de la redacción del prompt (A.6) |
+| Notas 1–5 | Salen de la banda: A1=1, A2=2, B1=3, B2=4, C1/C2=5 | Antes no estaban definidas y un B1 salía con 4/5 |
+| Cómo se aplica la rúbrica | Al pie de la letra del MCER, aunque un texto parezca mejor | Decisión de profe Andy, 7-dic |
 | Ícono | Burbuja con tres barras, índigo de marca | Hablar y subir de nivel; legible a 48 px (A.2) |
 
 ### Nota sobre el reconocimiento de voz — leer antes de tocarlo
@@ -950,6 +1075,11 @@ plan — mientras la sesión segmentada no pase a ser el camino por defecto (A.1
 - **Sonda de sesión segmentada:** `SEGMENTED_PROBE` en el `companion` de `SpeechCapture.kt`. Exige además `BuildConfig.DEBUG`
 - **Campo de calibración del evaluador:** Practice Session, debajo de Evaluate, solo en debug. No guarda en el historial (A.6)
 - **Texto de referencia** para medir el reconocedor: en el 5.8, 47 palabras
+- **Textos de calibración del evaluador** (A.6), tal cual se pegan, sin puntuación:
+  - T1, 20 s: `I live in house house is big I have two bedroom and one kitchen I like my house because is nice and my family is there`
+  - T3, 62 s: `I live in a comfortable apartment in a quiet neighborhood it has three bedrooms two bathrooms a living room a kitchen and a small balcony my favorite place is the living room because it is enormous and has a large window that provides plenty of natural light I also enjoy cooking so the kitchen matters to me it is modern and well equipped and I need a corner where I can study or work in the afternoons my neighbors are friendly and the building has a small garden where children play on weekends in the mornings I usually drink coffee on the balcony and read for a while before I start working`
+  - T2 era la transcripción de S1 (27 s) y **no quedó guardada**. La próxima vez que se use un texto de calibración, copiarlo aquí
+  - Al teclearlo en el teléfono, el teclado cambia "neighbours" por "neighbour's". Por eso T3 dice "neighbors"; revisar el campo antes de evaluar
 
 ## Anexo C — Si algo falla
 
@@ -958,7 +1088,8 @@ plan — mientras la sesión segmentada no pase a ser el camino por defecto (A.1
 | El coach no responde en AI Conversation | Token de depuración de App Check. **Cambia cada vez que desinstalas la app o borras sus datos** — hay que registrar el nuevo en Firebase → App Check → Administrar tokens de depuración |
 | "AI evaluation failed: Gemini Developer API is overloaded" | **Un 503 de Google, transitorio**, no un fallo nuestro. Esperar unos segundos y reintentar. El manejo de errores lo muestra bien y no se cuelga. *Pendiente:* el mensaje sale en inglés y con el texto crudo de Google |
 | La misma transcripción da una banda MCER distinta cada vez | `thinkingBudget` del evaluador en 0. Tiene que estar en 512 (A.6). **Bajar la temperatura no lo arregla** — medido |
-| El evaluador pide puntuación o cobra una palabra mal reconocida | Abierto (A.6, punto 2). No es error del alumno |
+| El evaluador pide puntuación, o dice que el alumno habló "smooth" o a ritmo "even" | Arreglado en el prompt (A.6, puntos 2 y 3). Si vuelve, revisar que el bloque "BEFORE YOU ANSWER" siga al final y que `strengths` siga diciendo de qué sí hablar |
+| El evaluador cobra una palabra que el motor oyó mal | Sin audio no se distingue de una mal pronunciada (A.6, punto 2). El prompt no lo puede arreglar: es el 5.8 |
 | `grep` "no se reconoce como cmdlet" al leer logs | PowerShell corta la tubería antes de `adb`. Va todo dentro de comillas: `adb shell "dumpsys alarm \| grep ..."` |
 | El APK instalado no tiene el cambio | **Run de Studio no escribe en `app/build/outputs/apk/debug/`.** Generar con Build → Build APK(s) y mirar la fecha del archivo |
 | `PFTBT: Transport rejected backup ... skipping`, con `status: 0` | **Causa no informada por el transporte.** Google rechaza ~90 ms después del intento, sin una sola línea de progreso. Probable límite de frecuencia tras dos copias forzadas la noche anterior. Qué hacer: **medir con el transporte local**, no con el de Google |
