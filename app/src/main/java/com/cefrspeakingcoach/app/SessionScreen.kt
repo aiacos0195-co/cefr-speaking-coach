@@ -30,8 +30,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.cefrspeakingcoach.app.ui.theme.BrandBlue
@@ -78,6 +83,8 @@ fun SessionScreen(
     state: SessionScreenState,
     onToggleRecording: () -> Unit,
     onEvaluate: () -> Unit,
+    /** SOLO DEBUG: evaluar un texto pegado, sin reconocedor. */
+    onCalibrate: (String, Int) -> Unit = { _, _ -> },
     onNewPrompt: () -> Unit,
     onRefreshPromptAi: () -> Unit,
     onBack: () -> Unit,
@@ -86,6 +93,12 @@ fun SessionScreen(
     onSelectCategory: (String) -> Unit,
     onToggleFavorite: () -> Unit
 ) {
+    // Estado del campo de calibracion (solo debug). Vive AQUI y no dentro del
+    // item: en un LazyColumn el estado de un item se pierde al salir de
+    // pantalla, y el texto pegado se borraria con solo hacer scroll.
+    var textoCalibracion by remember { mutableStateOf("") }
+    var segundosCalibracion by remember { mutableStateOf("") }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -328,6 +341,64 @@ fun SessionScreen(
                         else -> "Evaluate with AI"
                     }
                 )
+            }
+        }
+
+        if (BuildConfig.DEBUG) {
+            item {
+                // Campo de calibracion. Manda un texto fijo al evaluador sin
+                // pasar por el reconocedor, para poder cambiar una cosa del
+                // prompt y ver el efecto sin que la variacion de la voz lo
+                // tape. Sin valores por defecto a proposito: unos segundos
+                // inventados serian otro dato falso entrando al prompt, y el
+                // wpm se calcula con ellos.
+                val segundos = segundosCalibracion.toIntOrNull()
+                val listo = textoCalibracion.isNotBlank() &&
+                    segundos != null && segundos > 0 &&
+                    !state.aiLoading && !state.isRecording && !state.isFinishingCapture
+
+                Card(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "Calibracion del evaluador (debug)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            "Evalua este texto sin pasar por el reconocedor. No se guarda en el historial.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedTextField(
+                            value = textoCalibracion,
+                            onValueChange = { textoCalibracion = it },
+                            label = { Text("Texto") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = segundosCalibracion,
+                            onValueChange = { nuevo ->
+                                segundosCalibracion = nuevo.filter { c -> c.isDigit() }
+                            },
+                            label = { Text("Segundos hablados") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { onCalibrate(textoCalibracion.trim(), segundos ?: 0) },
+                            enabled = listo,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (state.aiLoading) "Evaluando..." else "Evaluar este texto")
+                        }
+                    }
+                }
             }
         }
 

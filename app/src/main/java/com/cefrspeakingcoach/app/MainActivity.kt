@@ -488,7 +488,7 @@ fun MainScreen(
         }
     }
 
-    fun analyzeSpeech() {
+    fun analyzeSpeech(saveToHistory: Boolean = true) {
         val finalTranscript = (transcript.ifBlank { liveTranscript }).trim()
         if (finalTranscript.isBlank() || isEvaluating || isRefreshingPrompt) {
             if (finalTranscript.isBlank()) {
@@ -544,8 +544,12 @@ fun MainScreen(
                 )
 
                 // Primero lo local, que es sincrono y no puede colgarse.
-                sessionStore.saveSession(session)
-                sessions = sessionStore.getSessions()
+                // La calibracion no guarda: sus pruebas no son practica del
+                // alumno y ensuciarian el historial y las medias de Progress.
+                if (saveToHistory) {
+                    sessionStore.saveSession(session)
+                    sessions = sessionStore.getSessions()
+                }
                 return@launch
             } catch (e: CancellationException) {
                 // Cancelar es una operacion normal, no un fallo. Relanzarla es
@@ -566,6 +570,29 @@ fun MainScreen(
                 }
             }
         }
+    }
+
+    /**
+     * SOLO DEBUG. Evalua un texto pegado a mano, sin pasar por el reconocedor.
+     *
+     * Existe porque medir el evaluador con la voz no se puede: dos lecturas del
+     * mismo texto dan transcripciones distintas, asi que al cambiar algo del
+     * prompt no hay forma de saber si la nota cambio por el cambio o por la
+     * grabacion. Con la entrada fija, una variable a la vez vuelve a significar
+     * algo.
+     *
+     * Va por el MISMO camino que una evaluacion real — mismo prompt, mismo
+     * modelo, misma corrutina — porque lo que se quiere medir es el evaluador
+     * tal como lo llama la app. Lo unico que cambia es que no se guarda.
+     */
+    fun runCalibration(text: String, seconds: Int) {
+        if (isRecording || isEvaluating || isRefreshingPrompt) return
+        transcript = text.trim()
+        liveTranscript = ""
+        spokenSeconds = seconds
+        feedback = null
+        alreadyEvaluated = false
+        analyzeSpeech(saveToHistory = false)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -656,6 +683,7 @@ fun MainScreen(
                 ),
                 onToggleRecording = { toggleRecording() },
                 onEvaluate = { analyzeSpeech() },
+                onCalibrate = { texto, segundos -> runCalibration(texto, segundos) },
                 onNewPrompt = {
                     // Misma guarda que onSelectCategory y onRefreshPromptAi. Sin
                     // ella, cambiar de prompt a media evaluacion la cancelaba.
