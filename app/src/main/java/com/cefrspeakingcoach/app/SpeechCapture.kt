@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -110,6 +112,67 @@ class SpeechCapture(
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500)
     }
 
+    /**
+     * SONDA (solo debug). Sesion segmentada del API 33.
+     *
+     * No cambia el comportamiento de la app: es una medicion. Si el motor la
+     * soporta, entrega el texto por tramos (`onSegmentResults`) SIN cerrar la
+     * sesion, asi que no hay reinicio y no hay frontera donde perder palabras
+     * — y las fronteras son donde estan todos los errores medidos.
+     *
+     * Si no la soporta, se comporta como siempre. La documentacion dice
+     * literalmente que "segun el motor, puede no tener ningun efecto", que es
+     * el mismo riesgo de las ventanas de silencio, y por eso la capa B se
+     * queda donde esta pase lo que pase.
+     *
+     * EXTRA_SEGMENTED_SESSION no es un booleano: su valor es el NOMBRE de otro
+     * extra, y ese extra define cuando termina la sesion. Con
+     * MINIMUM_LENGTH_MILLIS pasa a significar cuanto dura la sesion entera, que
+     * no es lo que significa en la capa A. Por eso la sonda lleva su propio
+     * intent: en el de siempre ese extra vale 1500 ms y cerraria la sesion
+     * segmentada a segundo y medio.
+     */
+    private val probeIntent: Intent by lazy {
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-US")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(
+                RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                SEGMENTED_SESSION_LENGTH_MS
+            )
+        }
+    }
+
+    /** La sonda corre de verdad: solo en debug, solo con el interruptor, solo en API 33+. */
+    private val probeOn: Boolean
+        get() = BuildConfig.DEBUG && SEGMENTED_PROBE && Build.VERSION.SDK_INT >= 33
+
+    /**
+     * Llego al menos un `onSegmentResults`, o sea que el motor SI soporta la
+     * sesion segmentada. Sin esta marca, una sonda que no hace nada se parece
+     * a una sonda que funciona.
+     */
+    private var segmentedWorking = false
+
+    /**
+     * Que servicio de reconocimiento usa este telefono.
+     *
+     * El soporte de la sesion segmentada depende del motor, no de la version
+     * de Android, asi que el veredicto de la sonda no se puede leer sin saber
+     * sobre cual se midio.
+     */
+    private val recognitionService: String =
+        runCatching {
+            Settings.Secure.getString(context.contentResolver, "voice_recognition_service")
+        }.getOrNull().orEmpty().ifBlank { "desconocido" }
+
     private val committedSegments = mutableListOf<String>()
     private var currentPartial = ""
 
@@ -196,7 +259,9 @@ class SpeechCapture(
         sessionIndex = 0
         deafSinceMs = 0L
         busyRetries = 0
+        segmentedWorking = false
         trace("START captura (capa B ${if (restartOnFinalize) "ENCENDIDA" else "apagada"})")
+        trace("motor: $recognitionService | sonda segmentada: ${if (probeOn) "ENCENDIDA" else "apagada"}")
 
         beginSession()
     }
@@ -292,7 +357,7 @@ class SpeechCapture(
             sessionReady = false
             lastStartListeningMs = SystemClock.elapsedRealtime()
             trace("startListening #$sessionIndex")
-            recognizer.startListening(intent)
+            recognizer.startListening(if (probeOn) probeIntent else intent)
             engineListening = true
             // OJO: aqui NO se avisa que se esta escuchando. startListening()
             // solo pide turno; el motor tarda en abrir el microfono, y en ese
@@ -413,6 +478,41 @@ class SpeechCapture(
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
+        /**
+         * SONDA. Un tramo de texto SIN cerrar la sesion (API 33+).
+         *
+         * Aqui esta la diferencia entera: el motor entrega y sigue oyendo, asi
+         * que no hay reinicio, no hay ventana sorda y no hay frontera. Si esta
+         * linea sale en la traza, la sesion segmentada funciona en este
+         * telefono.
+         */
+        override fun onSegmentResults(segmentResults: Bundle) {
+            val best = segmentResults
+                .getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+
+            segmentedWorking = true
+            trace("SONDA tramo #$sessionIndex: \"$best\"${if (best.isBlank()) "  <-- VACIO" else ""}")
+
+            if (best.isNotBlank()) appendSegment(best) else commitPendingPartial()
+
+            currentPartial = ""
+            onTextChanged(text)
+            trace("acumulado: \"$text\"")
+            // A proposito NO se llama a sessionFinished(): la sesion sigue viva.
+        }
+
+        /** SONDA. Aqui si termino la sesion segmentada. */
+        override fun onEndOfSegmentedSession() {
+            trace("SONDA fin de la sesion segmentada #$sessionIndex")
+            commitPendingPartial()
+            currentPartial = ""
+            onTextChanged(text)
+            sessionFinished(SpeechCaptureEnd.COMPLETED)
+        }
+
         override fun onResults(results: Bundle?) {
             val best = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -421,6 +521,13 @@ class SpeechCapture(
                 .orEmpty()
 
             trace("FINAL crudo #$sessionIndex: \"$best\"${if (best.isBlank()) "  <-- VACIO" else ""}")
+
+            if (probeOn && !segmentedWorking) {
+                // El motor contesto por el camino de siempre teniendo la sesion
+                // segmentada puesta: no la soporta. Se registra explicitamente
+                // porque, si no, no se distingue de que la sonda funcione.
+                trace("SONDA: el motor IGNORO la sesion segmentada (llego onResults y nunca onSegmentResults)")
+            }
 
             if (best.isNotBlank()) {
                 appendSegment(best)
@@ -625,6 +732,21 @@ class SpeechCapture(
          * antes y la captura termine ahi mismo.
          */
         private const val STOP_TIMEOUT_MS = 1500L
+
+        /**
+         * Interruptor de la sonda de sesion segmentada. Se enciende para medir
+         * y se apaga despues. Aunque se quede encendido no llega a release:
+         * [probeOn] exige BuildConfig.DEBUG.
+         */
+        private const val SEGMENTED_PROBE = true
+
+        /**
+         * Cuanto dura la sesion segmentada.
+         *
+         * Mas que el temporizador de la pantalla a proposito: quien termina la
+         * captura tiene que ser el alumno o el temporizador, no este valor.
+         */
+        private const val SEGMENTED_SESSION_LENGTH_MS = 120_000
         private val WHITESPACE = Regex("\\s+")
 
         private val REPEATED_TWO_WORDS = Regex("""\b(\w+\s+\w+)(\s+\1\b)+""", RegexOption.IGNORE_CASE)
