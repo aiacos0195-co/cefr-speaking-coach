@@ -1,6 +1,6 @@
 # CEFR Speaking Coach — Guía de pasos
 
-Para profe Andy. **Estado al 7 de diciembre de 2026.**
+Para profe Andy. **Estado al 8 de diciembre de 2026.**
 
 | Paso | Estado |
 |---|---|
@@ -9,7 +9,7 @@ Para profe Andy. **Estado al 7 de diciembre de 2026.**
 | 3 — Compilar y probar | ✅ **Hecho** |
 | 4 — Publicar el código en GitHub (GPL v3) | ✅ **Hecho** |
 | 5 — Lo que falta antes de Play | 🔶 En curso (5.1, 5.3, 5.6 y 5.9 hechos). 5.4 bloquea publicar, no desarrollar |
-| Abiertos — A.1 la sesión segmentada como camino real; A.7 puntuación automática del reconocedor | 🔴 **Lo de ahora** (A.2 y A.6 hechos) |
+| Abiertos — A.1 la sesión segmentada como camino real, y la capa B pierde texto por código nuestro | 🔴 **Lo de ahora** (A.2, A.6 y A.7 cerrados) |
 
 ---
 
@@ -282,10 +282,17 @@ La primera línea de la traza dice qué motor se usó. Salió
 | S1 | sonda | 1 | 0 | — | **0** — ver la nota de abajo |
 | S2 | sonda | 1 | 3 | **0** | 3 — quiet→choir, two→to, large→lot |
 | S3 | sonda | 1 | 1 | **0** | **0** — 47 de 47 |
+| A4 | capa B | 4 | 3 | **2** | llegaron 25 de 47 — ver el hallazgo del 8-dic |
+| A5 | capa B | 4 | 3 | **2** | llegaron 21 de 47 — ver el hallazgo del 8-dic |
+| S4 | sonda | 1 | 2 | **0** | **0** — 47 de 47 |
 
 *Corrección del 7-dic:* S1 figuraba con un error, natural→**un**natural. Profe
 Andy aclaró que fue su pronunciación y que el motor la transcribió tal cual: ahí
 el motor no se equivocó (A.6, punto 2).
+
+*8-dic:* A4, A5 y S4 se grabaron para la prueba del A.7, con el formato
+automático pedido; el motor lo ignoró (A.7), así que el reconocimiento es el de
+siempre. Con S4 la sonda suma seis bordes, y ninguno perdió texto.
 
 Capa B: tres bordes, **los tres** perdieron texto. Sonda: cuatro bordes,
 **ninguno**. En S2 el motor cortó justo después de "neighborhood" y de
@@ -296,6 +303,29 @@ entre tramos.
 **La frontera quedó eliminada, no acortada.** Los errores que quedan, todos en
 S2, son mutaciones de calidad del motor, ninguno en un borde. Eso es otro problema
 (5.8). S3 es la primera transcripción perfecta del proyecto.
+
+⚠️ **Hallazgo del 8-dic: la capa B pierde texto por código nuestro, no solo por
+el motor.** En A4 y A5 se perdió casi toda la primera mitad del texto. La traza
+muestra cómo:
+
+1. El motor deja de escuchar (`onEndOfSpeech`) y entrega el parcial completo:
+   "…a living room a kitchen".
+2. Detecta habla nueva **en la misma sesión** y manda un parcial corto: "and"
+   en A4, "my" en A5.
+3. `onPartialResults` compara los dos. El corto no continúa al largo ni al
+   revés, así que gana el último, y el largo se borra.
+4. Llega el final vacío, y el rescate guarda solo "and".
+
+En A5 se fueron así 23 palabras de una vez. No se puede saber si A2 y A3
+perdieron texto por lo mismo: sus trazas no quedaron guardadas. Pero el 5.8
+dice que el hueco de la frontera "es latencia del motor, no código nuestro", y
+al menos en A4 y A5 eso no es cierto.
+
+*Arreglo propuesto, por probar:* cuando el motor anuncia habla nueva
+(`onBeginningOfSpeech`) y hay un parcial pendiente, guardarlo antes
+(`commitPendingPartial`). Con la sonda no estorba: si después llega el tramo con
+el mismo texto completo, la fusión por prefijo reemplaza al pendiente. Importa
+porque la capa B se queda como respaldo para cuando el motor ignore la sonda.
 
 **Pendiente — la sonda como camino real.** Hoy solo corre en debug. Para la v1
 hay que convertirla en el camino por defecto, con la capa B como respaldo cuando
@@ -524,7 +554,7 @@ two bedrooms…".
 Las notas del historial anteriores a `6854975` no son comparables con las
 nuevas, y las anteriores a `ee23ddf` ya tenían la banda contaminada.
 
-### A.7 Puntuación automática en la transcripción · POR PROBAR
+### A.7 Puntuación automática en la transcripción ❌ PROBADO: este motor no la da (8-dic-2026)
 
 Idea de profe Andy (7-dic): al dictarle a la app de Claude, la transcripción
 sale con puntos y comas. Android lo ofrece desde la API 33, la misma de la
@@ -532,7 +562,23 @@ sesión segmentada: `RecognizerIntent.EXTRA_ENABLE_FORMATTING`, con
 `FORMATTING_OPTIMIZE_QUALITY` o `FORMATTING_OPTIMIZE_LATENCY`. Pide
 puntuación y mayúsculas que nadie dijo en voz alta.
 
-Antes de tocarlo:
+**Resultado, 8-dic.** El motor de Google del S24 ignora el extra, con la sesión
+segmentada (S4) y sin ella (A4 y A5). Ningún tramo, parcial ni final trajo un
+punto, ni una mayúscula fuera de "I". El paquete de resultados solo trae
+`current_locale`, `results_recognition` y `confidence_scores`: no hay texto
+formateado aparte. La sonda se quitó del código porque con este motor no hace
+nada. Para repetirla con otro motor: `EXTRA_ENABLE_FORMATTING` con
+`FORMATTING_OPTIMIZE_QUALITY`, más `EXTRA_HIDE_PARTIAL_TRAILING_PUNCTUATION`, en
+los dos intents, y una traza que liste todas las hipótesis y las claves del
+`Bundle` de cada tramo y cada final.
+
+Lo que queda, si algún día hace falta: el texto puntuado ya existe en la
+versión corregida del evaluador. El reconocedor en el dispositivo
+(`createOnDeviceSpeechRecognizer`) es otro motor y podría soportarlo, pero
+cambiar de motor es un cambio grande que no se justifica solo por la
+puntuación.
+
+Lo que había que revisar antes de activarlo, por si se retoma:
 
 - **Puede no hacer nada.** Como con las ventanas de silencio, el motor decide
   si respeta el extra. Se prueba con la traza, igual que la sonda.
