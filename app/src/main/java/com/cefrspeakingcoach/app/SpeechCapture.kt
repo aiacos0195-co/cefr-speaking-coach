@@ -174,7 +174,25 @@ class SpeechCapture(
         }.getOrNull().orEmpty().ifBlank { "desconocido" }
 
     private val committedSegments = mutableListOf<String>()
+
+    /**
+     * El motor dijo `onEndOfSpeech` y el parcial pendiente es de esa frase ya
+     * terminada. Se apaga sola en cuanto el pendiente se vacia.
+     *
+     * Hace falta por la capa B: despues de `onEndOfSpeech` el motor puede oir
+     * una frase NUEVA sin cerrar la sesion. El primer parcial de esa frase
+     * ("and", "my") no continua al pendiente, y la regla de "gana el ultimo"
+     * borraba la frase anterior entera; luego el final llegaba vacio y el
+     * rescate guardaba solo "and". Medido el 8-dic: 23 palabras de una vez
+     * (A.1 de la guia, lectura A5).
+     */
+    private var utteranceEnded = false
+
     private var currentPartial = ""
+        set(value) {
+            field = value
+            if (value.isBlank()) utteranceEnded = false
+        }
 
     private var isCapturing = false
     private var stopRequested = false
@@ -354,6 +372,7 @@ class SpeechCapture(
         try {
             sessionIndex += 1
             sessionEndOfSpeechMs = 0L
+            utteranceEnded = false
             sessionReady = false
             lastStartListeningMs = SystemClock.elapsedRealtime()
             trace("startListening #$sessionIndex")
@@ -473,6 +492,7 @@ class SpeechCapture(
             val ahora = SystemClock.elapsedRealtime()
             sessionEndOfSpeechMs = ahora
             deafSinceMs = ahora
+            utteranceEnded = true
             trace("onEndOfSpeech #$sessionIndex (el motor dejo de escuchar)")
         }
 
@@ -566,6 +586,17 @@ class SpeechCapture(
                 anterior.isBlank() -> incoming
                 dedupKey(incoming).startsWith(dedupKey(anterior)) -> incoming
                 dedupKey(anterior).startsWith(dedupKey(incoming)) -> anterior
+
+                // Frase NUEVA en la misma sesion, no una correccion de la
+                // anterior: se guarda la anterior antes de que la nueva la
+                // pise. Como distinguirlas esta en [looksLikeRevision].
+                utteranceEnded && !looksLikeRevision(anterior, incoming) -> {
+                    trace("FRASE NUEVA #$sessionIndex: se guarda \"$anterior\" antes de pasar a \"$incoming\"")
+                    appendSegment(anterior)
+                    utteranceEnded = false
+                    incoming
+                }
+
                 else -> incoming
             }
 
@@ -790,4 +821,34 @@ class SpeechCapture(
             return salida.joinToString(" ")
         }
     }
+}
+
+/**
+ * Despues de `onEndOfSpeech` llega un parcial que no continua al pendiente:
+ * es el motor corrigiendo la frase que acaba de terminar, o es el comienzo de
+ * una frase nueva?
+ *
+ * Una correccion cubre el mismo audio: mide mas o menos lo mismo y repite casi
+ * todas sus palabras. Una frase nueva empieza corta y con palabras que no
+ * estaban. Las dos condiciones salen de trazas reales del S24:
+ *  - 10-dic: "I leave in a comfortable apartment..." paso a "I live in a
+ *    comfortable apartment...". Es correccion, y solo comparten la primera
+ *    palabra, asi que comparar el comienzo no sirve: duplicaba la frase.
+ *  - 8-dic: tras "...a living room a kitchen" llego "and", y tras "...a small
+ *    balcony" llego "my". Son frases nuevas, y tomarlas por correccion borro
+ *    23 palabras de una vez.
+ *
+ * Fuera de la clase para poder probarla sin Android (LooksLikeRevisionTest).
+ */
+internal fun looksLikeRevision(anterior: String, incoming: String): Boolean {
+    val viejas = anterior.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val nuevas = incoming.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (viejas.isEmpty() || nuevas.isEmpty()) return false
+
+    // Mucho mas corto que la frase terminada: es audio nuevo, no la misma frase.
+    if (nuevas.size * 2 < viejas.size) return false
+
+    // La mayoria de sus palabras ya estaban: es la misma frase, corregida.
+    val conocidas = viejas.toSet()
+    return nuevas.count { it in conocidas } * 2 >= nuevas.size
 }
