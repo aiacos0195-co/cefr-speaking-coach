@@ -1,6 +1,6 @@
 # CEFR Speaking Coach — Guía de pasos
 
-Para profe Andy. **Estado al 8 de diciembre de 2026.**
+Para profe Andy. **Estado al 10 de diciembre de 2026.**
 
 | Paso | Estado |
 |---|---|
@@ -9,7 +9,7 @@ Para profe Andy. **Estado al 8 de diciembre de 2026.**
 | 3 — Compilar y probar | ✅ **Hecho** |
 | 4 — Publicar el código en GitHub (GPL v3) | ✅ **Hecho** |
 | 5 — Lo que falta antes de Play | 🔶 En curso (5.1, 5.3, 5.6 y 5.9 hechos). 5.4 bloquea publicar, no desarrollar |
-| Abiertos — A.1 la sesión segmentada como camino real, y la capa B pierde texto por código nuestro | 🔴 **Lo de ahora** (A.2, A.6 y A.7 cerrados) |
+| Abiertos — A.1 la sesión segmentada como camino real; la capa B ya no borra frases, pero pierde el arranque | 🔴 **Lo de ahora** (A.2, A.6 y A.7 cerrados) |
 
 ---
 
@@ -285,6 +285,11 @@ La primera línea de la traza dice qué motor se usó. Salió
 | A4 | capa B | 4 | 3 | **2** | llegaron 25 de 47 — ver el hallazgo del 8-dic |
 | A5 | capa B | 4 | 3 | **2** | llegaron 21 de 47 — ver el hallazgo del 8-dic |
 | S4 | sonda | 1 | 2 | **0** | **0** — 47 de 47 |
+| A6 | capa B | 2 | 1 | **1** | 45 de 47 — se perdió "I live" al arrancar |
+| A7 | capa B | 2 | 1 | **1** | 45 de 47 — se perdió "I live" al arrancar |
+| A8 | capa B | 6 | 5 | — | primer intento del arreglo: duplicó una frase (ver abajo) |
+| A9 | capa B | 4 | 3 | **1** | 46 de 47 — "I live" llegó como "if" |
+| S5 | sonda | 1 | 2 | **0** | **0** — 47 de 47 |
 
 *Corrección del 7-dic:* S1 figuraba con un error, natural→**un**natural. Profe
 Andy aclaró que fue su pronunciación y que el motor la transcribió tal cual: ahí
@@ -321,11 +326,35 @@ perdieron texto por lo mismo: sus trazas no quedaron guardadas. Pero el 5.8
 dice que el hueco de la frontera "es latencia del motor, no código nuestro", y
 al menos en A4 y A5 eso no es cierto.
 
-*Arreglo propuesto, por probar:* cuando el motor anuncia habla nueva
-(`onBeginningOfSpeech`) y hay un parcial pendiente, guardarlo antes
-(`commitPendingPartial`). Con la sonda no estorba: si después llega el tramo con
-el mismo texto completo, la fusión por prefijo reemplaza al pendiente. Importa
-porque la capa B se queda como respaldo para cuando el motor ignore la sonda.
+**Arreglado el 10-dic (`ec053b4`).** Si `onEndOfSpeech` ya llegó y el parcial
+nuevo no continúa al pendiente, hay que decidir si es una **corrección** de la
+frase terminada o una **frase nueva**. Si es frase nueva, la anterior se guarda
+antes de que la pise. Lo decide `looksLikeRevision`: una corrección cubre el
+mismo audio, así que mide parecido y repite casi todas las palabras; una frase
+nueva empieza corta y con palabras que no estaban.
+
+Un primer intento comparaba solo las palabras del comienzo, y falló en el
+teléfono (A8): tras terminar la frase, el motor la corrigió de "I **leave** in a
+comfortable…" a "I **live** in a comfortable…". Solo compartían "I", la regla lo
+tomó por frase nueva y la frase quedó duplicada.
+
+Como el motor no corta las frases cuando uno quiere (en A6 y A7, ni con
+pausas), la regla se prueba con `LooksLikeRevisionTest`: cinco casos, tres
+copiados de trazas reales (el "leave→live" de A8, y el "and" y el "my" de A4 y
+A5). En el teléfono quedó probada la conexión del arreglo (A8), y que con la
+regla buena no rompe nada (A9 por la capa B, S5 con la sonda). La regla buena
+todavía no se ha visto actuar en vivo: el motor no repitió el caso.
+
+⚠️ **Lo que le queda a la capa B: pierde el arranque.** En A5, A6, A7 y A9 la
+primera sesión murió con `NO_MATCH` justo al detectar habla, y se llevó "I
+live" (en A9 dejó "if"). Con la sonda no pasó ni una vez (S4, S5). Es del motor
+al arrancar, no de nuestro ensamblado, y es otra razón para que la sonda sea el
+camino real.
+
+*Visto una vez, 10-dic:* con la sonda, el primer intento de S5 terminó con
+`ERROR_NETWORK` a los dos segundos y la captura se cerró sin texto
+(`end=FAILED`). Al volver a grabar funcionó. Si se repite, ver si conviene
+reintentar en vez de terminar.
 
 **Pendiente — la sonda como camino real.** Hoy solo corre en debug. Para la v1
 hay que convertirla en el camino por defecto, con la capa B como respaldo cuando
